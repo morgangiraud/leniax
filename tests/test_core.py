@@ -12,21 +12,21 @@ from leniax import helpers as leniax_helpers
 from leniax import kernels as leniax_kernels
 
 cfd = os.path.dirname(os.path.realpath(__file__))
-fixture_dir = os.path.join(cfd, 'fixtures')
+fixture_dir = os.path.join(cfd, "fixtures")
 
 
 class TestCore(unittest.TestCase):
     def test_update_fn_jit_perf(self):
-        with initialize(config_path='fixtures'):
+        with initialize(config_path="fixtures"):
             omegaConf = compose(config_name="orbium-test")
             config = get_container(omegaConf, fixture_dir)
 
         rng_key = jax.random.PRNGKey(0)
 
         cells, K, mapping = leniax_helpers.init(config)
-        world_params = config['world_params']
-        T = jnp.array(world_params['T'])
-        get_state_fn_slug = world_params['get_state_fn_slug'] if 'get_state_fn_slug' in world_params else 'v1'
+        world_params = config["world_params"]
+        T = jnp.array(world_params["T"])
+        get_state_fn_slug = world_params["get_state_fn_slug"] if "get_state_fn_slug" in world_params else "v1"
         update_fn = leniax_helpers.build_update_fn(K.shape, mapping, get_state_fn_slug)
 
         cells1 = jnp.ones(cells.shape) * 0.2
@@ -35,18 +35,18 @@ class TestCore(unittest.TestCase):
         kernels_weight_per_channel1 = mapping.get_kernels_weight_per_channel()
 
         t0 = time.time()
-        out1 = update_fn(rng_key, cells1, K1, gf_params1, kernels_weight_per_channel1, 1. / T)
+        out1 = update_fn(rng_key, cells1, K1, gf_params1, kernels_weight_per_channel1, 1.0 / T)
         out1[1].block_until_ready()
         delta_t = time.time() - t0
 
         cells2 = jnp.ones(cells.shape) * 0.5
         K2 = jnp.ones(K.shape) * 0.5
-        mapping.cin_gf_params[0][0][0] = .3
+        mapping.cin_gf_params[0][0][0] = 0.3
         gf_params2 = mapping.get_gf_params()
         kernels_weight_per_channel2 = mapping.get_kernels_weight_per_channel()
 
         t0 = time.time()
-        out2 = update_fn(rng_key, cells2, K2, gf_params2, kernels_weight_per_channel2, 1. / T)
+        out2 = update_fn(rng_key, cells2, K2, gf_params2, kernels_weight_per_channel2, 1.0 / T)
         out2[1].block_until_ready()
         delta_t_compiled = time.time() - t0
 
@@ -106,15 +106,15 @@ class TestCore(unittest.TestCase):
         nb_channels = 2
         nb_kernels = 3
         mapping = leniax_kernels.KernelMapping(nb_channels, nb_kernels)
-        mapping.kernels_weight_per_channel = [[.5, .4, .0], [0., 0., .2]]
-        mapping.cin_gfs = [['poly_quad4', 'poly_quad4'], ['poly_quad4']]
+        mapping.kernels_weight_per_channel = [[0.5, 0.4, 0.0], [0.0, 0.0, 0.2]]
+        mapping.cin_gfs = [["poly_quad4", "poly_quad4"], ["poly_quad4"]]
         mapping.cin_gf_params = [[[0.1, 0.1], [0.2, 0.2]], [[0.3, 0.3]]]
         average_weight = True
 
         get_field = leniax_helpers.build_get_field_fn(mapping.cin_gfs, average_weight)
         jit_fn = jax.jit(get_field)
 
-        potential1 = jnp.ones([1, nb_kernels, 25, 25]) * .5
+        potential1 = jnp.ones([1, nb_kernels, 25, 25]) * 0.5
         gf_params1 = mapping.get_gf_params()
         kernels_weight_per_channel1 = mapping.get_kernels_weight_per_channel()
         t0 = time.time()
@@ -122,7 +122,7 @@ class TestCore(unittest.TestCase):
         out1.block_until_ready()
         delta_t = time.time() - t0
 
-        potential2 = jnp.ones([1, nb_kernels, 25, 25]) * .5
+        potential2 = jnp.ones([1, nb_kernels, 25, 25]) * 0.5
         mapping.cin_gf_params = [[[0.2, 0.5], [0.3, 0.6]], [[0.4, 0.7]]]
         gf_params2 = mapping.get_gf_params()
         kernels_weight_per_channel2 = mapping.get_kernels_weight_per_channel()
@@ -138,16 +138,16 @@ class TestCore(unittest.TestCase):
         jit_fn = jax.jit(leniax_core.weighted_mean)
 
         nb_kernels = 3
-        field1 = jnp.ones([1, nb_kernels, 25, 25]) * .5
-        weights1 = jnp.array([[.5, .4, .0], [.5, .2, .0]])
+        field1 = jnp.ones([1, nb_kernels, 25, 25]) * 0.5
+        weights1 = jnp.array([[0.5, 0.4, 0.0], [0.5, 0.2, 0.0]])
 
         t0 = time.time()
         out1 = jit_fn(field1, weights1)
         out1.block_until_ready()
         delta_t = time.time() - t0
 
-        field2 = jnp.ones([1, nb_kernels, 25, 25]) * .5
-        weights2 = jnp.array([[.1, .2, .0], [.5, .2, .0]])
+        field2 = jnp.ones([1, nb_kernels, 25, 25]) * 0.5
+        weights2 = jnp.array([[0.1, 0.2, 0.0], [0.5, 0.2, 0.0]])
 
         t0 = time.time()
         out2 = jit_fn(field2, weights2)
@@ -162,18 +162,23 @@ class TestCore(unittest.TestCase):
         rng_key = jax.random.PRNGKey(0)
         world_shape = [25, 25]
 
-        cells1 = jnp.ones(world_shape) * .5
+        cells1 = jnp.ones(world_shape) * 0.5
         field1 = jnp.ones(world_shape) * 3
-        dt1 = jnp.array(1. / 3.)
+        dt1 = jnp.array(1.0 / 3.0)
 
         t0 = time.time()
         out1 = jit_fn(rng_key, cells1, field1, dt1)
         out1.block_until_ready()
         delta_t = time.time() - t0
 
-        cells2 = jnp.ones(world_shape, ) * .2
+        cells2 = (
+            jnp.ones(
+                world_shape,
+            )
+            * 0.2
+        )
         field2 = jnp.ones(world_shape) * 3
-        dt2 = jnp.array(1. / 6.)
+        dt2 = jnp.array(1.0 / 6.0)
 
         t0 = time.time()
         out2 = jit_fn(rng_key, cells2, field2, dt2)
@@ -182,7 +187,7 @@ class TestCore(unittest.TestCase):
 
         assert delta_t_compiled < 1 / 20 * delta_t
         np.testing.assert_array_almost_equal(out1, jnp.ones(world_shape))
-        np.testing.assert_array_almost_equal(out2, jnp.ones(world_shape) * .7)
+        np.testing.assert_array_almost_equal(out2, jnp.ones(world_shape) * 0.7)
 
     def test_update_state_v2_jit_perf(self):
         jit_fn = jax.jit(leniax_core.get_state_v2)
@@ -190,18 +195,23 @@ class TestCore(unittest.TestCase):
         rng_key = jax.random.PRNGKey(0)
         world_shape = [25, 25]
 
-        cells1 = jnp.ones(world_shape) * .5
+        cells1 = jnp.ones(world_shape) * 0.5
         field1 = jnp.ones(world_shape) * 3
-        dt1 = jnp.array(1. / 3.)
+        dt1 = jnp.array(1.0 / 3.0)
 
         t0 = time.time()
         out1 = jit_fn(rng_key, cells1, field1, dt1)
         out1.block_until_ready()
         delta_t = time.time() - t0
 
-        cells2 = jnp.ones(world_shape, ) * .2
+        cells2 = (
+            jnp.ones(
+                world_shape,
+            )
+            * 0.2
+        )
         field2 = jnp.ones(world_shape) * 3
-        dt2 = jnp.array(1. / 6.)
+        dt2 = jnp.array(1.0 / 6.0)
 
         t0 = time.time()
         out2 = jit_fn(rng_key, cells2, field2, dt2)

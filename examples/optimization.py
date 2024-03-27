@@ -6,6 +6,7 @@ of an existing simulation.
 Usage:
     ``python examples/run.py -cn config_name -cp config_path run_params.nb_init_search=8 run_params.max_run_iter=512``
 """
+
 import time
 import os
 import io
@@ -22,7 +23,7 @@ import optax
 import flax.linen as nn
 from flax.training import checkpoints, train_state
 import matplotlib.pyplot as plt
-from typing import Tuple, Callable
+from typing import Tuple, Callable, Dict, Any
 
 import leniax.utils as leniax_utils
 import leniax.helpers as leniax_helpers
@@ -34,7 +35,7 @@ from leniax.runner import make_gradient_fn, make_pipeline_fn
 absl_logging.set_verbosity(absl_logging.ERROR)
 
 cdir = os.path.dirname(os.path.realpath(__file__))
-config_path = os.path.join(cdir, '..', 'conf', 'species', '2d', '1c-1k')
+config_path = os.path.join(cdir, "..", "conf", "species", "2d", "1c-1k")
 config_name = "orbium"
 
 
@@ -48,9 +49,11 @@ class Step(nn.Module):
 
     @nn.compact
     def __call__(self, rng_key, cells_state, dt):
-        K = self.param('K', self.kernel_init, self.kernel_shape)
+        K = self.param("K", self.kernel_init, self.kernel_shape)
 
-        state, field, potential = self.update_fn(rng_key, cells_state, K, self.gf_params, self.kernels_weight_per_channel, dt=dt)
+        state, field, potential = self.update_fn(
+            rng_key, cells_state, K, self.gf_params, self.kernels_weight_per_channel, dt=dt
+        )
 
         return state, field, potential
 
@@ -63,8 +66,8 @@ def kernel_init(rng_key, kernel_shape):
 
 
 def all_states_loss_fn(rng_key, preds, target):
-    x = preds['cells']
-    x_true = target['cells']
+    x = preds["cells"]
+    x_true = target["cells"]
 
     diffs = 0.5 * jnp.square(x - x_true)
     errors = jnp.sum(diffs, axis=(1, 2, 3))
@@ -85,11 +88,11 @@ def save_checkpoint(save_dir, state):
 # python examples/run.py render_params.world_size='[512, 512]' world_params.scale=4
 ###
 cdir = os.path.dirname(os.path.realpath(__file__))
-config_path = os.path.join(cdir, '..', 'conf', 'species', '2d', '1c-1k')
+config_path = os.path.join(cdir, "..", "conf", "species", "2d", "1c-1k")
 config_name = "orbium"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def run(omegaConf: DictConfig) -> None:
     config = leniax_utils.get_container(omegaConf, config_path)
     leniax_utils.set_log_level(config)
@@ -100,7 +103,7 @@ def run(omegaConf: DictConfig) -> None:
     logging.info(f"Output directory: {save_dir}")
 
     # We seed the whole python environment.
-    rng_key = leniax_utils.seed_everything(config['run_params']['seed'])
+    rng_key = leniax_utils.seed_everything(config["run_params"]["seed"])
 
     ###
     # Creating the training set
@@ -110,18 +113,18 @@ def run(omegaConf: DictConfig) -> None:
     config_target = copy.deepcopy(config)
 
     logging.info("Creating training set init_cells")
-    nb_init_search = config_target['run_params']['nb_init_search']
-    world_params = config_target['world_params']
-    nb_channels = world_params['nb_channels']
-    world_size = config_target['render_params']['world_size']
-    R = config['world_params']['R']
-    kernels_params = config_target['kernels_params']
-    init_slug = config['algo']['init_slug']
+    nb_init_search = config_target["run_params"]["nb_init_search"]
+    world_params = config_target["world_params"]
+    nb_channels = world_params["nb_channels"]
+    world_size = config_target["render_params"]["world_size"]
+    R = config["world_params"]["R"]
+    kernels_params = config_target["kernels_params"]
+    init_slug = config["algo"]["init_slug"]
 
     nb_init = nb_channels * nb_init_search
-    rng_key, noises = leniax_init.register[init_slug](rng_key, nb_init, world_size, R, kernels_params[0]['gf_params'])
+    rng_key, noises = leniax_init.register[init_slug](rng_key, nb_init, world_size, R, kernels_params[0]["gf_params"])
     all_init_cells = noises.reshape([nb_init_search, nb_channels] + world_size)
-    config_target['run_params']['init_cells'] = all_init_cells
+    config_target["run_params"]["init_cells"] = all_init_cells
 
     logging.info("Rendering target: start")
     start_time = time.time()
@@ -145,10 +148,10 @@ def run(omegaConf: DictConfig) -> None:
     # We ensure that the training pipeline is on CPU
     tf.config.experimental.set_visible_devices([], "GPU")
     training_data = {
-        'input_cells': all_cells_target[:-nb_steps_to_train].reshape(training_data_shape),
-        'target_cells': all_cells_target[nb_steps_to_train:].reshape(training_data_shape),
-        'target_fields': all_fields_target[nb_steps_to_train:].reshape(training_data_shape),
-        'target_potentials': all_potentials_target[nb_steps_to_train:].reshape(training_data_shape),
+        "input_cells": all_cells_target[:-nb_steps_to_train].reshape(training_data_shape),
+        "target_cells": all_cells_target[nb_steps_to_train:].reshape(training_data_shape),
+        "target_fields": all_fields_target[nb_steps_to_train:].reshape(training_data_shape),
+        "target_potentials": all_potentials_target[nb_steps_to_train:].reshape(training_data_shape),
     }
     dataset = tf.data.Dataset.from_tensor_slices(training_data)
     bs = 64
@@ -162,19 +165,20 @@ def run(omegaConf: DictConfig) -> None:
     # - We initialize our optimizers
     ###
     config_train = copy.deepcopy(config)
-    T = config['world_params']['T']
-    K, mapping = get_kernels_and_mapping(config_train['kernels_params'], world_size, nb_channels, R, fft=False)
+    T = config["world_params"]["T"]
+    K, mapping = get_kernels_and_mapping(config_train["kernels_params"], world_size, nb_channels, R, fft=False)
     gf_params = mapping.get_gf_params()
     kwpc = mapping.get_kernels_weight_per_channel()
-    update_fn = leniax_helpers.build_update_fn(K.shape, mapping, 'v1', True, fft=False)
-    train_log_dir = os.path.join(save_dir, 'train')
+    update_fn = leniax_helpers.build_update_fn(K.shape, mapping, "v1", True, fft=False)
+    train_log_dir = os.path.join(save_dir, "train")
     train_summary_writer = tf.summary.create_file_writer(train_log_dir)
 
     # Initialize the model
     steper = Step(K.shape, kernel_init, gf_params, kwpc, update_fn)  # type: ignore
     rng_key, params_key, subkey = jax.random.split(rng_key, 2 + 1)
-    variables = steper.init(params_key, subkey, jnp.ones(all_init_cells.shape), 1.)
-    vars, params = variables.pop('params')
+    variables = steper.init(params_key, subkey, jnp.ones(all_init_cells.shape), 1.0)
+    params = variables.pop("params")
+    vars: Dict[str, Any] = {}
     del variables  # Delete variables to avoid wasting resources
 
     # Make the optimizer
@@ -194,16 +198,16 @@ def run(omegaConf: DictConfig) -> None:
         t_state.apply_fn,
         all_states_loss_fn,
         keep_intermediary_data=False,
-        keep_all_timesteps=False
+        keep_all_timesteps=False,
     )
     gradient = make_gradient_fn(pipeline_fn, normalize=True)
 
     for i, training_data in enumerate(dataset):
-        x = training_data['input_cells']
+        x = training_data["input_cells"]
         y = {
-            'cells': training_data['target_cells'],
-            'fields': training_data['target_fields'],
-            'potentials': training_data['target_potentials'],
+            "cells": training_data["target_cells"],
+            "fields": training_data["target_fields"],
+            "potentials": training_data["target_potentials"],
         }
 
         # We compute the gradients on a batch.
@@ -214,12 +218,12 @@ def run(omegaConf: DictConfig) -> None:
         t_state = t_state.apply_gradients(grads=grads)
 
         with train_summary_writer.as_default():
-            tf.summary.scalar('loss', loss, step=i)
+            tf.summary.scalar("loss", loss, step=i)
 
         if i % 20 == 0:
-            logging.info(F"Iteration {i}, loss: {loss}")
+            logging.info(f"Iteration {i}, loss: {loss}")
             params = t_state.params
-            K_params = params['K']
+            K_params = params["K"]
 
             np.save(f"{save_dir}/K-{str(i).zfill(4)}.npy", K_params, allow_pickle=True, fix_imports=True)
 
@@ -227,25 +231,25 @@ def run(omegaConf: DictConfig) -> None:
             axes = []
             axes.append(fig.add_subplot(1, 2, 1))
             axes[-1].title.set_text("kernel K1")
-            plt.imshow(K_params[0, 0], cmap='viridis', interpolation="nearest", vmin=0, vmax=K_params.max())
+            plt.imshow(K_params[0, 0], cmap="viridis", interpolation="nearest", vmin=0, vmax=K_params.max())
             plt.colorbar()
 
-            K_params_neg_grad = -grads['K']
+            K_params_neg_grad = -grads["K"]
             axes.append(fig.add_subplot(1, 2, 2))
             axes[-1].title.set_text("kernel K1 grad")
             plt.imshow(
                 K_params_neg_grad[0, 0],
-                cmap='hot',
+                cmap="hot",
                 interpolation="nearest",
                 vmin=K_params_neg_grad.min(),
-                vmax=K_params_neg_grad.max()
+                vmax=K_params_neg_grad.max(),
             )
             plt.colorbar()
 
             plt.tight_layout()
             with train_summary_writer.as_default():
                 buf = io.BytesIO()
-                fig.savefig(buf, format='png')
+                fig.savefig(buf, format="png")
                 buf.seek(0)
                 image = tf.image.decode_png(buf.getvalue(), channels=4)
                 image = tf.expand_dims(image, 0)
@@ -256,5 +260,5 @@ def run(omegaConf: DictConfig) -> None:
             save_checkpoint(save_dir, t_state)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     run()

@@ -3,6 +3,7 @@
 Those functions are provided to ease the use of this library. See them as template
 gluing core functions together to achieve common usages.
 """
+
 import os
 import copy
 import logging
@@ -16,6 +17,7 @@ import jax
 import jax.numpy as jnp
 from typing import Callable, Dict, Tuple, List, Union, Optional
 import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d import Axes3D
 
 from . import core as leniax_core
 from . import runner as leniax_runner
@@ -47,23 +49,23 @@ def init(
     Returns:
         A 3-tuple representing the initial state, Kernel and mapping data
     """
-    nb_dims = config['world_params']['nb_dims']
-    nb_channels = config['world_params']['nb_channels']
-    world_size = config['render_params']['world_size']
-    kernels_params = config['kernels_params']
+    nb_dims = config["world_params"]["nb_dims"]
+    nb_channels = config["world_params"]["nb_channels"]
+    world_size = config["render_params"]["world_size"]
+    kernels_params = config["kernels_params"]
     assert len(world_size) == nb_dims
     assert nb_channels > 0
 
     raw_cells = leniax_loader.load_raw_cells(config, use_init_cells)
 
-    scale = config['world_params']['scale']
-    if scale != 1.:
+    scale = config["world_params"]["scale"]
+    if scale != 1.0:
         raw_cells = jnp.array(
             [scipy.ndimage.zoom(raw_cells[i], scale, order=0) for i in range(nb_channels)],
             dtype=jnp.float32,
         )
         # We update the configuration here, the new R value will be used in the statistics
-        config['world_params']['R'] *= scale
+        config["world_params"]["R"] *= scale
 
     # assert cells.shape[1] * 2.2 < config['render_params']['world_size'][0]
     # assert cells.shape[2] * 2.2 < config['render_params']['world_size'][1]
@@ -83,7 +85,9 @@ def init(
         init_cells = create_init_cells(world_size, nb_channels, raw_cells)
     else:
         init_cells = create_init_cells(world_size, nb_channels, [raw_cells])
-    K, mapping = leniax_kernels.get_kernels_and_mapping(kernels_params, world_size, nb_channels, config['world_params']['R'], fft)
+    K, mapping = leniax_kernels.get_kernels_and_mapping(
+        kernels_params, world_size, nb_channels, config["world_params"]["R"], fft
+    )
 
     return init_cells, K, mapping
 
@@ -123,18 +127,18 @@ def create_init_cells(
             other_cells = jnp.array(other_cells, dtype=jnp.float32)
         cells = other_cells
     else:
-        raise ValueError(f'Don\'t know how to handle {type(other_cells)}')
+        raise ValueError(f"Don't know how to handle {type(other_cells)}")
 
     return cells
 
 
 def init_and_run(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     config: Dict,
     use_init_cells: bool = True,
     with_jit: bool = True,
     fft: bool = True,
-    stat_trunc: bool = False
+    stat_trunc: bool = False,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, Dict]:
     """Initialize and simulate a Lenia configuration
 
@@ -160,16 +164,16 @@ def init_and_run(
     gf_params = mapping.get_gf_params()
     kernels_weight_per_channel = mapping.get_kernels_weight_per_channel()
 
-    world_params = config['world_params']
-    get_state_fn_slug = world_params['get_state_fn_slug'] if 'get_state_fn_slug' in world_params else 'v1'
-    weighted_average = world_params['weighted_average'] if 'weighted_average' in world_params else True
-    R = config['world_params']['R']
-    T = jnp.array(config['world_params']['T'], dtype=jnp.float32)
+    world_params = config["world_params"]
+    get_state_fn_slug = world_params["get_state_fn_slug"] if "get_state_fn_slug" in world_params else "v1"
+    weighted_average = world_params["weighted_average"] if "weighted_average" in world_params else True
+    R = config["world_params"]["R"]
+    T = jnp.array(config["world_params"]["T"], dtype=jnp.float32)
 
-    max_run_iter = config['run_params']['max_run_iter']
+    max_run_iter = config["run_params"]["max_run_iter"]
 
     update_fn = build_update_fn(K.shape, mapping, get_state_fn_slug, weighted_average, fft)
-    compute_stats_fn = leniax_stat.build_compute_stats_fn(config['world_params'], config['render_params'])
+    compute_stats_fn = leniax_stat.build_compute_stats_fn(config["world_params"], config["render_params"])
 
     if with_jit is True:
         all_cells, all_fields, all_potentials, stats_dict = leniax_runner.run_scan(
@@ -177,29 +181,39 @@ def init_and_run(
         )
     else:
         all_cells, all_fields, all_potentials, stats_dict = leniax_runner.run(
-            rng_key, cells, K, gf_params, kernels_weight_per_channel, T, max_run_iter, R, update_fn, compute_stats_fn, stat_trunc
+            rng_key,
+            cells,
+            K,
+            gf_params,
+            kernels_weight_per_channel,
+            T,
+            max_run_iter,
+            R,
+            update_fn,
+            compute_stats_fn,
+            stat_trunc,
         )  # [nb_iter, nb_init, C, world_dims...]
     stats_dict = {k: v.squeeze() for k, v in stats_dict.items()}
 
     if stat_trunc is True:
-        all_cells = all_cells[:int(stats_dict['N'])]  # [nb_iter, C, world_dims...]
-        all_fields = all_fields[:int(stats_dict['N'])]
-        all_potentials = all_potentials[:int(stats_dict['N'])]
+        all_cells = all_cells[: int(stats_dict["N"])]  # [nb_iter, C, world_dims...]
+        all_fields = all_fields[: int(stats_dict["N"])]
+        all_potentials = all_potentials[: int(stats_dict["N"])]
 
     return all_cells, all_fields, all_potentials, stats_dict
 
 
 def multi_init_and_run(rng_key, main_config, configs, use_init_cells, fft):
     main_config = copy.deepcopy(main_config)
-    world_params = main_config['world_params']
-    get_state_fn_slug = world_params['get_state_fn_slug'] if 'get_state_fn_slug' in world_params else 'v1'
-    weighted_average = world_params['weighted_average'] if 'weighted_average' in world_params else True
-    R = main_config['world_params']['R']
-    max_run_iter = main_config['run_params']['max_run_iter']
+    world_params = main_config["world_params"]
+    get_state_fn_slug = world_params["get_state_fn_slug"] if "get_state_fn_slug" in world_params else "v1"
+    weighted_average = world_params["weighted_average"] if "weighted_average" in world_params else True
+    R = main_config["world_params"]["R"]
+    max_run_iter = main_config["run_params"]["max_run_iter"]
 
     _, K, mapping = init(main_config, use_init_cells, fft)
     update_fn = build_update_fn(K.shape, mapping, get_state_fn_slug, weighted_average, fft)
-    compute_stats_fn = leniax_stat.build_compute_stats_fn(world_params, main_config['render_params'])
+    compute_stats_fn = leniax_stat.build_compute_stats_fn(world_params, main_config["render_params"])
 
     multi_run_fn = jax.vmap(leniax_runner.run_scan, in_axes=(None, 0, 0, 0, 0, 0, None, None, None, None), out_axes=0)
 
@@ -212,7 +226,7 @@ def multi_init_and_run(rng_key, main_config, configs, use_init_cells, fft):
         cells, K, mapping = init(config, use_init_cells, fft)
         gf_params = mapping.get_gf_params()
         kernels_weight_per_channel = mapping.get_kernels_weight_per_channel()
-        T = jnp.array(config['world_params']['T'], dtype=jnp.float32)
+        T = jnp.array(config["world_params"]["T"], dtype=jnp.float32)
 
         multi_cells.append(cells)
         multi_K.append(K)
@@ -230,7 +244,7 @@ def multi_init_and_run(rng_key, main_config, configs, use_init_cells, fft):
         max_run_iter,
         R,
         update_fn,
-        compute_stats_fn
+        compute_stats_fn,
     )
 
     stats_dict = {k: v.squeeze() for k, v in stats_dict.items()}
@@ -239,7 +253,7 @@ def multi_init_and_run(rng_key, main_config, configs, use_init_cells, fft):
 
 
 def search_for_mutation(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     config: Dict,
     nb_scale_for_stability: int = 1,
     use_init_cells: bool = True,
@@ -260,34 +274,34 @@ def search_for_mutation(
         A 2-tuple of a dictionnary with the best run data and
         the number of runs made to find it
     """
-    render_params = config['render_params']
-    world_size = render_params['world_size']
+    render_params = config["render_params"]
+    world_size = render_params["world_size"]
 
-    run_params = config['run_params']
-    nb_mut_search = run_params['nb_mut_search']
-    max_run_iter = run_params['max_run_iter']
+    run_params = config["run_params"]
+    nb_mut_search = run_params["nb_mut_search"]
+    max_run_iter = run_params["max_run_iter"]
 
     best_run = {}
     current_max = 0
-    nb_genes = len(config['genotype'])
+    nb_genes = len(config["genotype"])
     rng_key, *subkeys = jax.random.split(rng_key, nb_mut_search * nb_genes + 1)
     for i in range(nb_mut_search):
         copied_config = copy.deepcopy(config)
-        for gene_i, gene in enumerate(config['genotype']):
-            val = leniax_utils.get_param(copied_config, gene['key'])
+        for gene_i, gene in enumerate(config["genotype"]):
+            val = leniax_utils.get_param(copied_config, gene["key"])
 
             subkey = subkeys[i * nb_genes + gene_i]
             val += jax.random.normal(subkey, dtype=jnp.float32) * mutation_rate
 
-            leniax_utils.set_param(copied_config, gene['key'], float(val))
+            leniax_utils.set_param(copied_config, gene["key"], float(val))
 
         total_iter_done = 0
         nb_iter_done = 0
         for scale_power in range(nb_scale_for_stability):
             # t0 = time.time()
             scaled_config = copy.deepcopy(copied_config)
-            scaled_config['render_params']['world_size'] = [ws * 2**scale_power for ws in world_size]
-            scaled_config['world_params']['scale'] = 2**scale_power
+            scaled_config["render_params"]["world_size"] = [ws * 2**scale_power for ws in world_size]
+            scaled_config["world_params"]["scale"] = 2**scale_power
 
             # We do not split the rng_key here, because we want to keep the exact same run
             # while just changing the rendering size
@@ -295,10 +309,10 @@ def search_for_mutation(
                 rng_key, scaled_config, use_init_cells=use_init_cells, with_jit=True, fft=fft
             )
             all_cells = all_cells[:, 0]
-            stats_dict['N'].block_until_ready()
+            stats_dict["N"].block_until_ready()
 
-            nb_iter_done = max(nb_iter_done, stats_dict['N'])
-            total_iter_done += stats_dict['N']
+            nb_iter_done = max(nb_iter_done, stats_dict["N"])
+            total_iter_done += stats_dict["N"]
 
         # Current_max at all scale
         if current_max < total_iter_done:
@@ -317,7 +331,7 @@ def search_for_mutation(
 
 
 def search_for_init(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     config: Dict,
     fft: bool = True,
 ) -> Tuple[Dict, int]:
@@ -332,33 +346,33 @@ def search_for_init(
         A 2-tuple of a dictionnary with the best run data and
         the number of runs made to find it
     """
-    world_params = config['world_params']
-    nb_channels = world_params['nb_channels']
-    get_state_fn_slug = world_params['get_state_fn_slug'] if 'get_state_fn_slug' in world_params else 'v1'
-    weighted_average = world_params['weighted_average'] if 'weighted_average' in world_params else True
-    R = world_params['R']
-    T = jnp.array(world_params['T'], dtype=jnp.float32)
+    world_params = config["world_params"]
+    nb_channels = world_params["nb_channels"]
+    get_state_fn_slug = world_params["get_state_fn_slug"] if "get_state_fn_slug" in world_params else "v1"
+    weighted_average = world_params["weighted_average"] if "weighted_average" in world_params else True
+    R = world_params["R"]
+    T = jnp.array(world_params["T"], dtype=jnp.float32)
 
-    render_params = config['render_params']
-    world_size = render_params['world_size']
+    render_params = config["render_params"]
+    world_size = render_params["world_size"]
 
-    kernels_params = config['kernels_params']
+    kernels_params = config["kernels_params"]
 
-    run_params = config['run_params']
-    nb_init_search = run_params['nb_init_search']
-    max_run_iter = run_params['max_run_iter']
+    run_params = config["run_params"]
+    nb_init_search = run_params["nb_init_search"]
+    max_run_iter = run_params["max_run_iter"]
 
-    init_slug = config['algo']['init_slug']
+    init_slug = config["algo"]["init_slug"]
 
     K, mapping = leniax_kernels.get_kernels_and_mapping(kernels_params, world_size, nb_channels, R, fft)
     gf_params = mapping.get_gf_params()
     kernels_weight_per_channel = mapping.get_kernels_weight_per_channel()
     update_fn = build_update_fn(K.shape, mapping, get_state_fn_slug, weighted_average, fft)
-    compute_stats_fn = leniax_stat.build_compute_stats_fn(config['world_params'], config['render_params'])
+    compute_stats_fn = leniax_stat.build_compute_stats_fn(config["world_params"], config["render_params"])
 
     nb_channels_to_init = nb_channels * nb_init_search
     rng_key, noises = leniax_init.register[init_slug](
-        rng_key, nb_channels_to_init, world_size, R, kernels_params[0]['gf_params']
+        rng_key, nb_channels_to_init, world_size, R, kernels_params[0]["gf_params"]
     )
     init_noises = noises.reshape([nb_init_search, nb_channels] + world_size)
 
@@ -379,12 +393,12 @@ def search_for_init(
             max_run_iter,
             R,
             update_fn,
-            compute_stats_fn
+            compute_stats_fn,
         )
         # https://jax.readthedocs.io/en/latest/async_dispatch.html
-        all_stats['N'].block_until_ready()
+        all_stats["N"].block_until_ready()
 
-        nb_iter_done = all_stats['N']
+        nb_iter_done = all_stats["N"]
         if current_max < nb_iter_done:
             current_max = nb_iter_done
             best_run = {"N": nb_iter_done, "all_cells": all_cells, "all_stats": all_stats}
@@ -401,7 +415,7 @@ def search_for_init(
 def build_update_fn(
     kernel_shape: Tuple[int, ...],
     mapping: leniax_kernels.KernelMapping,
-    get_state_fn_slug: str = 'v1',
+    get_state_fn_slug: str = "v1",
     average_weight: bool = True,
     fft: bool = True,
 ) -> Callable:
@@ -524,7 +538,7 @@ def dump_assets(
     all_cells: jnp.ndarray,
     stats_dict: Dict,
     colormaps: List = [],
-    transparent_bg: bool = False
+    transparent_bg: bool = False,
 ):
     """Dump a set of interesting assets.
 
@@ -544,14 +558,14 @@ def dump_assets(
     """
     if len(colormaps) == 0:
         colormaps = [
-            leniax_colormaps.ExtendedColormap('extended')
+            leniax_colormaps.ExtendedColormap("extended")
         ]  # https://matplotlib.org/stable/tutorials/colors/colormaps.html
 
     leniax_utils.plot_stats(save_dir, stats_dict)
 
     plot_kernels(save_dir, config)
 
-    with open(os.path.join(save_dir, 'stats_dict.p'), 'wb') as f:
+    with open(os.path.join(save_dir, "stats_dict.p"), "wb") as f:
         pickle.dump(stats_dict, f)
 
     # with open(os.path.join(save_dir, 'cells.p'), 'wb') as f:
@@ -564,11 +578,12 @@ def dump_assets(
     logging.info("Video rendering: start.")
     start_time = time.time()
     all_outputs_fullpath = leniax_video.render_video(
-        save_dir, all_cells, config['render_params'], colormaps, '', transparent_bg
+        save_dir, all_cells, config["render_params"], colormaps, "", transparent_bg
     )
     total_time = time.time() - start_time
     logging.info(
-        f"Video rendering: stop. {len(all_cells)} states computed in {total_time:.2f} seconds, {len(all_cells) / total_time:.2f} fps."
+        f"""Video rendering: stop. {len(all_cells)} states computed in {total_time:.2f} seconds, \
+            {len(all_cells) / total_time:.2f} fps."""
     )
 
     logging.info("Gif rendering: start.")
@@ -577,7 +592,8 @@ def dump_assets(
         leniax_video.render_gif(output_fullpath)
     total_time = time.time() - start_time
     logging.info(
-        f"Gif rendering: stop. {len(all_cells)} states computed in {total_time:.2f} seconds, {len(all_cells) / total_time:.2f} fps."
+        f"""Gif rendering: stop. {len(all_cells)} states computed in {total_time:.2f} seconds, \
+            {len(all_cells) / total_time:.2f} fps."""
     )
 
 
@@ -598,7 +614,7 @@ def dump_last_frame(
         colormap: A  matplotlib compatible colormap.
     """
     last_frame = all_cells[-1]
-    dump_frame(save_dir, 'last_frame', last_frame, center_and_crop, colormap)
+    dump_frame(save_dir, "last_frame", last_frame, center_and_crop, colormap)
 
 
 def dump_frame(
@@ -620,14 +636,14 @@ def dump_frame(
     if center_and_crop is True:
         cells = leniax_utils.center_and_crop(cells)
     if colormap is None:
-        colormap = plt.get_cmap('plasma')
+        colormap = plt.get_cmap("plasma")
 
     # with open(os.path.join(save_dir, f"{filename}.p"), 'wb') as f:
     #     pickle.dump(np.array(cells), f)
 
     img = leniax_utils.get_image(np.array(cells), 1, colormap)
-    with open(os.path.join(save_dir, f"{filename}.png"), 'wb') as f:
-        img.save(f, format='png')
+    with open(os.path.join(save_dir, f"{filename}.png"), "wb") as f:
+        img.save(f, format="png")
 
 
 def dump_viz_data(save_dir: str, config: Dict, stats_dict: Dict):
@@ -639,18 +655,18 @@ def dump_viz_data(save_dir: str, config: Dict, stats_dict: Dict):
         stats_dict: Leniax statistics dictionnary.
     """
 
-    viz_data: Dict = {'stats': {}}
+    viz_data: Dict = {"stats": {}}
     for k, v in stats_dict.items():
-        if k == 'N':
+        if k == "N":
             continue
-        truncated_stat = v[:int(stats_dict['N'])]
-        viz_data['stats'][k + '_mean'] = round(float(truncated_stat[-128:].mean()), 5)
-        viz_data['stats'][k + '_std'] = round(float(truncated_stat[-128:].std()), 5)
-    viz_data['img_url'] = 'last_frame.png'
-    viz_data['k'] = config['kernels_params']
-    viz_data['R'] = config['world_params']['R']
-    viz_data['T'] = config['world_params']['T']
-    with open(os.path.join(save_dir, 'viz_data.json'), 'w') as fviz:
+        truncated_stat = v[: int(stats_dict["N"])]
+        viz_data["stats"][k + "_mean"] = round(float(truncated_stat[-128:].mean()), 5)
+        viz_data["stats"][k + "_std"] = round(float(truncated_stat[-128:].std()), 5)
+    viz_data["img_url"] = "last_frame.png"
+    viz_data["k"] = config["kernels_params"]
+    viz_data["R"] = config["world_params"]["R"]
+    viz_data["T"] = config["world_params"]["T"]
+    with open(os.path.join(save_dir, "viz_data.json"), "w") as fviz:
         json.dump(viz_data, fviz)
 
 
@@ -662,30 +678,31 @@ def plot_kernels(save_dir: str, config: Dict):
         config: Leniax configuration.
     """
 
-    R = config['world_params']['R']
-    scale = config['world_params']['scale']
-    C = config['world_params']['nb_channels']
+    R = config["world_params"]["R"]
+    scale = config["world_params"]["scale"]
+    C = config["world_params"]["nb_channels"]
 
     x = jnp.linspace(0, 1, 1000)
     Ks, _ = leniax_kernels.get_kernels_and_mapping(
-        config['kernels_params'], config['render_params']['world_size'], C, R, fft=False
+        config["kernels_params"], config["render_params"]["world_size"], C, R, fft=False
     )
     Ks = Ks[:, 0]
     nb_Ks = Ks.shape[0]
     all_kfs = []
     all_gfs = []
-    for param in config['kernels_params']:
-        if param['kf_slug'] != '':
-            all_kfs.append(kf_register[param['kf_slug']](param['kf_params'], x))
-        all_gfs.append(gf_register[param['gf_slug']](param["gf_params"], x) * param['h'])
+    for param in config["kernels_params"]:
+        if param["kf_slug"] != "":
+            all_kfs.append(kf_register[param["kf_slug"]](param["kf_params"], x))
+        all_gfs.append(gf_register[param["gf_slug"]](param["gf_params"], x) * param["h"])
 
     # Plot kernels image where color represent intensity
     rows = int(nb_Ks**0.5)
     cols = nb_Ks // rows
     if cols * rows < nb_Ks:
         cols += 1
-    axes = []
+
     fig = plt.figure(figsize=(6, 6))
+    axes = []
 
     # We assume the kernel has the same size on all dimensions
     K_size = Ks.shape[-1]
@@ -698,7 +715,7 @@ def plot_kernels(save_dir: str, config: Dict):
         for i in range(nb_Ks):
             axes.append(fig.add_subplot(rows, cols, i + 1))
             axes[-1].title.set_text(f"kernel K{i}")
-            plt.imshow(Ks[i], cmap='viridis', interpolation="nearest", vmin=vmin, vmax=vmax)
+            plt.imshow(Ks[i], cmap="viridis", interpolation="nearest", vmin=vmin, vmax=vmax)  # type: ignore
     elif len(Ks.shape) == 4:
         # 3D kernels
         for i in range(nb_Ks):
@@ -706,14 +723,14 @@ def plot_kernels(save_dir: str, config: Dict):
             K_to_plot[K_mid:] = 0
             K_to_plot[:, :, K_mid:] = 0
 
-            colors = plt.get_cmap('viridis')(Ks[i] / vmax)
-            colors[:, :, :, 3] = 0.5
+            colors = plt.get_cmap("viridis")(Ks[i] / vmax)
+            colors[:, :, :, 3] = 0.5  # type: ignore
 
-            axes.append(fig.add_subplot(rows, cols, i + 1, projection='3d'))
+            axes.append(fig.add_subplot(rows, cols, i + 1, projection="3d"))
             axes[-1].title.set_text(f"kernel K{i}")
-            axes[-1].voxels(K_to_plot, facecolors=colors)
+            axes[-1].voxels(K_to_plot, facecolors=colors)  # type: ignore
     else:
-        raise ValueError('We do not support plotting kernels containing more than 3 dimensions')
+        raise ValueError("We do not support plotting kernels containing more than 3 dimensions")
     plt.tight_layout()
     fig.savefig(fullpath)
     plt.close(fig)
@@ -724,19 +741,19 @@ def plot_kernels(save_dir: str, config: Dict):
 
     if len(all_kfs) > 0:
         ax[0].plot(x, jnp.asarray(all_kfs).T)
-        ax[0].axhline(y=0, color='grey', linestyle='dotted')
-        ax[0].title.set_text('Kernel functions')
+        ax[0].axhline(y=0, color="grey", linestyle="dotted")
+        ax[0].title.set_text("Kernel functions")
 
     if len(Ks.shape) == 3:
         ax[1].plot(range(K_size), Ks[:, K_mid, :].T)
     elif len(Ks.shape) == 4:
         ax[1].plot(range(K_size), Ks[:, K_mid, K_mid, :].T)
-    ax[1].title.set_text('Ks cross-sections')
+    ax[1].title.set_text("Ks cross-sections")
     ax[1].set_xlim([K_mid - 3 - R * scale, K_mid + 3 + R * scale])
 
     ax[2].plot(x, jnp.asarray(all_gfs).T)
-    ax[2].axhline(y=0, color='grey', linestyle='dotted')
-    ax[2].title.set_text('Growth functions')
+    ax[2].axhline(y=0, color="grey", linestyle="dotted")
+    ax[2].title.set_text("Growth functions")
 
     plt.tight_layout()
     fig.savefig(fullpath)

@@ -1,5 +1,4 @@
-"""Leniax core simulation functions
-"""
+"""Leniax core simulation functions"""
 
 import functools
 import jax
@@ -7,12 +6,12 @@ from jax import lax, jit
 import jax.numpy as jnp
 from typing import Callable, Tuple, Optional
 
-GetStateCallableType = Callable[[jax.random.KeyArray, jnp.ndarray, jnp.ndarray, jnp.ndarray], jnp.ndarray]
+GetStateCallableType = Callable[[jax.typing.ArrayLike, jnp.ndarray, jnp.ndarray, jnp.ndarray], jnp.ndarray]
 
 
 @functools.partial(jit, static_argnums=(6, 7, 8))
 def update(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     state: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -91,7 +90,7 @@ def get_potential_fft(
         conv_shape = (-1, max_k_per_channel * C) + state.shape[2:]
     else:
         max_k_per_channel = K.shape[-1]
-        conv_shape = state.shape[0:-1] + (max_k_per_channel * C, )
+        conv_shape = state.shape[0:-1] + (max_k_per_channel * C,)
     conv_out_reshaped = conv_out.reshape(conv_shape)
 
     if tc_indices is not None:
@@ -128,12 +127,12 @@ def get_potential(
     channel_dim = dim_numbers.lhs_spec[1]
     C = state.shape[channel_dim]
 
-    padded_state = jnp.pad(state, padding, mode='wrap')
+    padded_state = jnp.pad(state, padding, mode="wrap")
     conv_out_reshaped = lax.conv_general_dilated(
         padded_state,
         K,
         (1, 1),
-        'VALID',
+        "VALID",
         feature_group_count=C,
         dimension_numbers=dim_numbers,
     )
@@ -166,7 +165,7 @@ def get_field(
     gf_params: jnp.ndarray,
     kernels_weight_per_channel: jnp.ndarray,
     growth_fn_t: Tuple[Callable, ...],
-    weighted_fn: Callable
+    weighted_fn: Callable,
 ) -> jnp.ndarray:
     """Compute the field
 
@@ -243,7 +242,7 @@ def weighted_mean(fields: jnp.ndarray, weights: jnp.ndarray) -> jnp.ndarray:
 
 
 def get_state(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     state: jnp.ndarray,
     field: jnp.ndarray,
     dt: jnp.ndarray,
@@ -265,7 +264,7 @@ def get_state(
     new_state = state + dt * field
 
     # Straight-through estimator
-    clipped_cells = jnp.clip(new_state, 0., 1.)
+    clipped_cells = jnp.clip(new_state, 0.0, 1.0)
     zero = new_state - lax.stop_gradient(new_state)
     out = zero + lax.stop_gradient(clipped_cells)
 
@@ -273,7 +272,7 @@ def get_state(
 
 
 def get_state_v2(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     state: jnp.ndarray,
     field: jnp.ndarray,
     dt: jnp.ndarray,
@@ -298,7 +297,7 @@ def get_state_v2(
 
 
 def get_state_simple(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     state: jnp.ndarray,
     field: jnp.ndarray,
     dt: jnp.ndarray,
@@ -320,7 +319,7 @@ def get_state_simple(
 
 
 register = {
-    'v1': get_state,
-    'v2': get_state_v2,
-    'simple': get_state_simple,
+    "v1": get_state,
+    "v2": get_state_v2,
+    "simple": get_state_simple,
 }

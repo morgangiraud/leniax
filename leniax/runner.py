@@ -1,6 +1,7 @@
 """
 .. highlight:: python
 """
+
 import functools
 
 import jax
@@ -14,7 +15,7 @@ from .constant import EPSILON, START_CHECK_STOP
 
 
 def run(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     cells: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -69,7 +70,9 @@ def run(
     mass_angle = jnp.zeros([N], dtype=jnp.int32)
     subkeys = jax.random.split(rng_key, max_run_iter)
     for current_iter in range(max_run_iter):
-        new_cells, field, potential = update_fn(subkeys[current_iter], cells, K, gf_params, kernels_weight_per_channel, 1. / T)
+        new_cells, field, potential = update_fn(
+            subkeys[current_iter], cells, K, gf_params, kernels_weight_per_channel, 1.0 / T
+        )
 
         stat_t, total_shift_idx, mass_centroid, mass_angle = compute_stats_fn(
             cells, field, potential, total_shift_idx, mass_centroid, mass_angle
@@ -81,20 +84,20 @@ def run(
         all_potentials.append(potential)
         all_stats.append(stat_t)
 
-        mass = stat_t['mass']
+        mass = stat_t["mass"]
         cond = leniax_stat.min_mass_heuristic(EPSILON, mass)
         should_continue_cond = cond
         cond = leniax_stat.max_mass_heuristic(init_mass, mass)
         should_continue_cond *= cond
 
         sign = jnp.sign(mass - previous_mass)
-        monotone_counter = counters['nb_monotone_step']
-        cond, counters['nb_monotone_step'] = leniax_stat.monotonic_heuristic(sign, previous_sign, monotone_counter)
+        monotone_counter = counters["nb_monotone_step"]
+        cond, counters["nb_monotone_step"] = leniax_stat.monotonic_heuristic(sign, previous_sign, monotone_counter)
         should_continue_cond *= cond
 
-        mass_volume = stat_t['mass_volume']
-        mass_volume_counter = counters['nb_max_volume_step']
-        cond, counters['nb_max_volume_step'] = leniax_stat.mass_volume_heuristic(mass_volume, mass_volume_counter)
+        mass_volume = stat_t["mass_volume"]
+        mass_volume_counter = counters["nb_max_volume_step"]
+        cond, counters["nb_max_volume_step"] = leniax_stat.mass_volume_heuristic(mass_volume, mass_volume_counter)
         should_continue_cond *= cond
 
         should_continue *= should_continue_cond
@@ -111,14 +114,14 @@ def run(
     all_potentials_jnp = jnp.array(all_potentials)
 
     stats_dict = leniax_stat.stats_list_to_dict(all_stats)
-    stats_dict['N'] = jnp.array(current_iter)
+    stats_dict["N"] = jnp.array(current_iter)
 
     return all_cells_jnp, all_fields_jnp, all_potentials_jnp, stats_dict
 
 
 @functools.partial(jit, static_argnums=(6, 7, 8, 9))
 def run_scan(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     cells0: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -127,7 +130,7 @@ def run_scan(
     max_run_iter: int,
     R: float,
     update_fn: Callable,
-    compute_stats_fn: Callable
+    compute_stats_fn: Callable,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, Dict[str, jnp.ndarray]]:
     """Simulate a single configuration
 
@@ -158,16 +161,16 @@ def run_scan(
     subkeys = jax.random.split(rng_key, max_run_iter)
     _, ys = lax.scan(fn, init_carry, jnp.array(subkeys))
 
-    continue_stat = leniax_stat.check_heuristics(ys['stats'])
-    ys['stats']['N'] = continue_stat.sum(axis=0)
+    continue_stat = leniax_stat.check_heuristics(ys["stats"])
+    ys["stats"]["N"] = continue_stat.sum(axis=0)
 
-    return ys['cells'], ys['field'], ys['potential'], ys['stats']
+    return ys["cells"], ys["field"], ys["potential"], ys["stats"]
 
 
 @functools.partial(jit, static_argnums=(6, 7, 8, 9))
 @functools.partial(vmap, in_axes=(None, 0, 0, 0, 0, 0, None, None, None, None), out_axes=0)
 def run_scan_mem_optimized(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     cells0: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -176,7 +179,7 @@ def run_scan_mem_optimized(
     max_run_iter: int,
     R: float,
     update_fn: Callable,
-    compute_stats_fn: Callable
+    compute_stats_fn: Callable,
 ) -> Tuple[Dict[str, jnp.ndarray], jnp.ndarray]:
     """Simulate multiple configurations
 
@@ -206,11 +209,11 @@ def run_scan_mem_optimized(
     subkeys = jax.random.split(rng_key, max_run_iter)
     final_carry, ys = lax.scan(fn, init_carry, jnp.array(subkeys))
 
-    final_cells = final_carry['fn_params'][0]
-    stats = ys['stats']
+    final_cells = final_carry["fn_params"][0]
+    stats = ys["stats"]
 
     continue_stat = leniax_stat.check_heuristics(stats)
-    stats['N'] = continue_stat.sum(axis=0)
+    stats["N"] = continue_stat.sum(axis=0)
 
     return stats, final_cells
 
@@ -220,7 +223,7 @@ def run_scan_mem_optimized(
 )
 @functools.partial(vmap, in_axes=(None, 0, 0, 0, 0, 0, None, None, None, None), out_axes=0)
 def run_scan_mem_optimized_pmap(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     cells0: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -229,7 +232,7 @@ def run_scan_mem_optimized_pmap(
     max_run_iter: int,
     R: float,
     update_fn: Callable,
-    compute_stats_fn: Callable
+    compute_stats_fn: Callable,
 ) -> Tuple[Dict[str, jnp.ndarray], jnp.ndarray]:
     """Simulate multiple configurations on multiple devices
 
@@ -242,7 +245,8 @@ def run_scan_mem_optimized_pmap(
         cells0: Initial cells state ``[N_device, N_sols, N_init, nb_channels, world_dims...]``
         K: Stacked Kernels ``[N_device, N_sols, kernel_shape...]``
         gf_params: Growth function parameters ``[N_device, N_sols, nb_kernels, params_shape...]``
-        kernels_weight_per_channel: Kernels weight used in the average function ``[N_device, N_sols, nb_channels, nb_kernels]``
+        kernels_weight_per_channel: Kernels weight used in the average function
+            ``[N_device, N_sols, nb_channels, nb_kernels]``
         T: Update rate ``[N_device, N_sols]``
         max_run_iter: Maximum number of simulation iterations
         R: Main kernel Resolution
@@ -259,11 +263,11 @@ def run_scan_mem_optimized_pmap(
     subkeys = jax.random.split(rng_key, max_run_iter)
     final_carry, ys = lax.scan(fn, init_carry, jnp.array(subkeys))
 
-    final_cells = final_carry['fn_params'][0]
-    stats = ys['stats']
+    final_cells = final_carry["fn_params"][0]
+    stats = ys["stats"]
 
     continue_stat = leniax_stat.check_heuristics(stats)
-    stats['N'] = continue_stat.sum(axis=0)
+    stats["N"] = continue_stat.sum(axis=0)
 
     return stats, final_cells
 
@@ -279,14 +283,14 @@ def _get_init_carry(
     N = cells0.shape[0]
     nb_world_dims = cells0.ndim - 2
     init_carry: Dict = {
-        'fn_params': (cells0, K, gf_params, kernels_weight_per_channel, T),
+        "fn_params": (cells0, K, gf_params, kernels_weight_per_channel, T),
     }
 
     if with_stat is True:
-        init_carry['stats_properties'] = {
-            'total_shift_idx': jnp.zeros([N, nb_world_dims], dtype=jnp.int32),
-            'mass_centroid': jnp.zeros([nb_world_dims, N]),
-            'mass_angle': jnp.zeros([N]),
+        init_carry["stats_properties"] = {
+            "total_shift_idx": jnp.zeros([N, nb_world_dims], dtype=jnp.int32),
+            "mass_centroid": jnp.zeros([nb_world_dims, N]),
+            "mass_angle": jnp.zeros([N]),
         }
 
     return init_carry
@@ -303,31 +307,31 @@ def _scan_fn(
 ) -> Tuple[Dict, Dict]:
     """Update function used in the scan implementation"""
 
-    cells, K, gf_params, kernels_weight_per_channel, T = carry['fn_params']
-    new_cells, field, potential = update_fn(x_rng_key, cells, K, gf_params, kernels_weight_per_channel, 1. / T)
+    cells, K, gf_params, kernels_weight_per_channel, T = carry["fn_params"]
+    new_cells, field, potential = update_fn(x_rng_key, cells, K, gf_params, kernels_weight_per_channel, 1.0 / T)
 
-    stat_props = carry['stats_properties']
-    total_shift_idx = stat_props['total_shift_idx']
-    mass_centroid = stat_props['mass_centroid']
-    mass_angle = stat_props['mass_angle']
+    stat_props = carry["stats_properties"]
+    total_shift_idx = stat_props["total_shift_idx"]
+    mass_centroid = stat_props["mass_centroid"]
+    mass_angle = stat_props["mass_angle"]
     stats, total_shift_idx, mass_centroid, mass_angle = compute_stats_fn(
         cells, field, potential, total_shift_idx, mass_centroid, mass_angle
     )
 
     new_carry = {
-        'fn_params': (new_cells, K, gf_params, kernels_weight_per_channel, T),
-        'stats_properties': {
-            'total_shift_idx': total_shift_idx,
-            'mass_centroid': mass_centroid,
-            'mass_angle': mass_angle,
-        }
+        "fn_params": (new_cells, K, gf_params, kernels_weight_per_channel, T),
+        "stats_properties": {
+            "total_shift_idx": total_shift_idx,
+            "mass_centroid": mass_centroid,
+            "mass_angle": mass_angle,
+        },
     }
 
     if keep_all_timesteps is True:
         if keep_intermediary_data is True:
-            y = {'cells': cells, 'field': field, 'potential': potential, 'stats': stats}
+            y = {"cells": cells, "field": field, "potential": potential, "stats": stats}
         else:
-            y = {'stats': stats}
+            y = {"stats": stats}
     else:
         y = {}
 
@@ -348,9 +352,9 @@ def _scan_fn_without_stat(
 
     if keep_all_timesteps is True:
         if keep_intermediary_data is True:
-            y = {'cells': state_carry, 'field': field, 'potential': potential}
+            y = {"cells": state_carry, "field": field, "potential": potential}
         else:
-            y = {'cells': state_carry}
+            y = {"cells": state_carry}
     else:
         y = {}
 
@@ -364,7 +368,7 @@ def make_pipeline_fn(
     max_run_iter: int,
     dt: float,
     apply_fn: Callable,
-    loss_fn: Callable[[jax.random.KeyArray, Tuple, Tuple], Tuple[jnp.ndarray, ...]],
+    loss_fn: Callable[[jax.typing.ArrayLike, Tuple, Tuple], Tuple[jnp.ndarray, ...]],
     keep_intermediary_data: bool = False,
     keep_all_timesteps: bool = True,
 ):
@@ -402,7 +406,7 @@ def make_pipeline_fn(
         Returns:
             The error value.
         """
-        update_fn = functools.partial(apply_fn, {'params': params, **variables}, dt=dt)
+        update_fn = functools.partial(apply_fn, {"params": params, **variables}, dt=dt)
         fn: Callable = functools.partial(
             _scan_fn_without_stat,
             update_fn=update_fn,
@@ -414,7 +418,7 @@ def make_pipeline_fn(
         rng_key, *subkeys = jax.random.split(rng_key, max_run_iter + 1)
         final_state_carry, preds = lax.scan(fn, state0, jnp.array(subkeys))
         if keep_all_timesteps is False:
-            preds = {'cells': final_state_carry}
+            preds = {"cells": final_state_carry}
 
         loss, *rest = loss_fn(rng_key, preds, targets)
 

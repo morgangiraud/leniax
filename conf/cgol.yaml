@@ -1,3 +1,7 @@
+hydra:
+  job:
+    chdir: true
+
 kernels_params:
 - c_in: 0
   c_out: 0

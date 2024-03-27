@@ -31,7 +31,7 @@ class LeniaIndividual(object):
     fitness: float
     features: List[float]
     qd_config: Dict
-    rng_key: jax.random.KeyArray
+    rng_key: jax.typing.ArrayLike
     params: List
 
     def __init__(self, config: Dict, rng_key, params: List = []):
@@ -42,25 +42,25 @@ class LeniaIndividual(object):
         self.params = params
 
         # We assert that the genotype only update existing values
-        if 'genotype' in self.qd_config:
+        if "genotype" in self.qd_config:
             genotype = self.get_genotype()
             for gene in genotype:
-                leniax_utils.get_param(self.qd_config, gene['key'])
+                leniax_utils.get_param(self.qd_config, gene["key"])
 
-    def set_init_props(self, rng_key: jax.random.KeyArray, best_init_idxs: List[int]):
-        self.qd_config['algo']['init_rng_key'] = rng_key.tolist()  # type: ignore
-        self.qd_config['algo']['best_init_idxs'] = best_init_idxs
+    def set_init_props(self, rng_key: jax.typing.ArrayLike, best_init_idxs: List[int]):
+        self.qd_config["algo"]["init_rng_key"] = rng_key.tolist()  # type: ignore
+        self.qd_config["algo"]["best_init_idxs"] = best_init_idxs
 
     def set_cells(self, cells: str):
         """Set the cells in the QD configuration"""
-        self.qd_config['run_params']['cells'] = cells
+        self.qd_config["run_params"]["cells"] = cells
 
     def set_init_cells(self, init_cells: str):
         """Set the initial cells in the QD configuration"""
-        self.qd_config['run_params']['init_cells'] = init_cells
+        self.qd_config["run_params"]["init_cells"] = init_cells
 
     def get_config(self) -> Dict:
-        if 'genotype' in self.qd_config:
+        if "genotype" in self.qd_config:
             genotype = self.get_genotype()
             # Removing too much precision ensure that the one found are quite stable
             raw_values = [round(raw_val, 8) for raw_val in self.params]
@@ -74,7 +74,7 @@ class LeniaIndividual(object):
         return config
 
     def get_genotype(self):
-        return self.qd_config['genotype']
+        return self.qd_config["genotype"]
 
 
 def update_config(config, to_update):
@@ -89,11 +89,11 @@ def update_config(config, to_update):
     """
     new_config = copy.deepcopy(config)
 
-    if 'kernels_params' in to_update:
-        for i, kernel in enumerate(to_update['kernels_params']):
-            new_config['kernels_params'][i].update(kernel)
-    if 'world_params' in to_update:
-        new_config['world_params'].update(to_update['world_params'])
+    if "kernels_params" in to_update:
+        for i, kernel in enumerate(to_update["kernels_params"]):
+            new_config["kernels_params"][i].update(kernel)
+    if "world_params" in to_update:
+        new_config["world_params"].update(to_update["world_params"])
 
     return new_config
 
@@ -110,15 +110,15 @@ def get_update_config(genotype: Dict, raw_values: List) -> Dict:
     """
     to_update: Dict = {}
     for gene, raw_val in zip(genotype, raw_values):
-        key_str = gene['key']
-        domain = gene['domain']
-        val_type = gene['type']
-        if val_type == 'float':
+        key_str = gene["key"]
+        domain = gene["domain"]
+        val_type = gene["type"]
+        if val_type == "float":
             val = float(linear_scale(raw_val, domain))
-        elif val_type == 'int':
+        elif val_type == "int":
             d = (domain[0], domain[1] + 1)
             val = int(linear_scale(raw_val, d) - 0.5)
-        elif val_type == 'choice':
+        elif val_type == "choice":
             d = (0, len(domain))
             val = domain[int(linear_scale(raw_val, d) - 0.5)]
         else:
@@ -154,6 +154,6 @@ def log_scale(raw_value: float, domain: Tuple[float, float]) -> float:
         The scaled value
     """
 
-    val = domain[0] * (domain[1] / domain[0])**raw_value
+    val = domain[0] * (domain[1] / domain[0]) ** raw_value
 
     return val

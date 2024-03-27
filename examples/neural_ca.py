@@ -6,6 +6,7 @@ gecko emoji.
 Usage:
     ``python examples/neural_lenia.py -cn config_name -cp config_path``
 """
+
 import os
 import logging
 from absl import logging as absl_logging
@@ -33,7 +34,7 @@ absl_logging.set_verbosity(absl_logging.ERROR)
 
 def get_jax_living_mask(x):
     alpha = jnp.moveaxis(x[:, 3:4], 1, -1)
-    is_alive = nn.max_pool(alpha, (3, 3), (1, 1), 'SAME') > 0.1
+    is_alive = nn.max_pool(alpha, (3, 3), (1, 1), "SAME") > 0.1
     return jnp.moveaxis(is_alive, -1, 1)
 
 
@@ -68,9 +69,9 @@ class CAModel(nn.Module):
 
 
 def all_states_loss_fn(rng_key, preds, targets):
-    all_cells = preds['cells']  # [N_iter, N_init, C, H, W]
+    all_cells = preds["cells"]  # [N_iter, N_init, C, H, W]
     nb_steps = all_cells.shape[0]
-    x_true = targets['cells']  # [1, 4, H, W]
+    x_true = targets["cells"]  # [1, 4, H, W]
 
     iter_idx = jax.random.randint(rng_key, [], int(0.8 * nb_steps), nb_steps)
     x = all_cells[iter_idx, :, :4]  # [N_init, 4, H, W]
@@ -83,7 +84,7 @@ def all_states_loss_fn(rng_key, preds, targets):
 
 
 def eval_fake_loss_fn(rng_key, preds, targets):
-    all_cells = preds['cells']
+    all_cells = preds["cells"]
     rgb = all_cells[:, 0, :3]
     alpha = jnp.clip(all_cells[:, 0, 3:4], 0, 1)
 
@@ -102,11 +103,11 @@ def save_checkpoint(save_dir, state):
 # python examples/run.py render_params.world_size='[512, 512]' world_params.scale=4
 ###
 cdir = os.path.dirname(os.path.realpath(__file__))
-config_path = os.path.join(cdir, '..', 'experiments', '019_neural_lenia')
+config_path = os.path.join(cdir, "..", "experiments", "019_neural_lenia")
 config_name = "config"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def run(omegaConf: DictConfig) -> None:
     config = leniax_utils.get_container(omegaConf, config_path)
     leniax_utils.set_log_level(config)
@@ -117,26 +118,26 @@ def run(omegaConf: DictConfig) -> None:
     logging.info(f"Output directory: {save_dir}")
 
     # We seed the whole python environment.
-    rng_key = leniax_utils.seed_everything(config['run_params']['seed'])
+    rng_key = leniax_utils.seed_everything(config["run_params"]["seed"])
 
     # We load some parameter from the configuration
-    C = config['world_params']['nb_channels']
-    T = config['world_params']['T']
-    world_size = config['render_params']['world_size']
-    nb_init = config['run_params']['nb_init_search']
-    max_iter = config['run_params']['max_run_iter']
-    nb_epochs = config['run_params']['nb_epochs']
+    C = config["world_params"]["nb_channels"]
+    T = config["world_params"]["T"]
+    world_size = config["render_params"]["world_size"]
+    nb_init = config["run_params"]["nb_init_search"]
+    max_iter = config["run_params"]["max_run_iter"]
+    nb_epochs = config["run_params"]["nb_epochs"]
     cells_shape = [nb_init, C] + world_size
 
     # We load the target image
-    img = PIL.Image.open(os.path.join(config_path, 'emoji_u1f98e.png'))
+    img = PIL.Image.open(os.path.join(config_path, "emoji_u1f98e.png"))
     p = 16
-    img.thumbnail([world_size[0] - 2 * p, world_size[1] - 2 * p], PIL.Image.ANTIALIAS)
-    img = np.float32(img) / 255.
+    img.thumbnail([world_size[0] - 2 * p, world_size[1] - 2 * p], PIL.Image.LANCZOS)
+    img = np.float32(img) / 255.0
     img[..., :3] *= img[..., 3:]  # premultiply RGB by Alpha
     img = jnp.pad(img, pad_width=[[p, p], [p, p], [0, 0]])
     img = jnp.moveaxis(img, -1, 0)[jnp.newaxis]  # [1, C, H, W]
-    targets = {'cells': img}
+    targets = {"cells": img}
 
     ###
     # We define the final kernel K
@@ -150,24 +151,23 @@ def run(omegaConf: DictConfig) -> None:
     # We use a simple init_cells: only pixel set to 1 in the center
     init_cells = jnp.zeros(cells_shape, dtype=jnp.float32)
     midpoint = jnp.array(world_size) // 2
-    init_cells = init_cells.at[:, 3:, midpoint[0], midpoint[1]].set(1.)
+    init_cells = init_cells.at[:, 3:, midpoint[0], midpoint[1]].set(1.0)
 
-    train_log_dir = os.path.join(save_dir, 'train')
+    train_log_dir = os.path.join(save_dir, "train")
     train_summary_writer = tf.summary.create_file_writer(train_log_dir)
-    colormaps = [leniax_colormaps.get(cmap_name) for cmap_name in config['render_params']['colormaps']]
+    colormaps = [leniax_colormaps.get(cmap_name) for cmap_name in config["render_params"]["colormaps"]]
 
     # Initialize the model
     get_potential_fn = leniax_helpers.build_get_potential_fn(K.shape, fft=False)
-    ca = CAModel(features=[128, C], fire_rate=.5, K=K, get_potential_fn=get_potential_fn)
+    ca = CAModel(features=(128, C), fire_rate=0.5, K=K, get_potential_fn=get_potential_fn)
     rng_key, subkey = jax.random.split(rng_key)
-    variables = ca.init(rng_key, subkey, jnp.ones(cells_shape))
-    vars, params = variables.pop('params')
-    del variables  # Delete variables to avoid wasting resources
+    variables = ca.init(rng_key, subkey, jnp.ones(cells_shape, dtype=jnp.float32))  # type: ignore
 
     # Make the optimizer
     lr = 1e-3
     lr_sched = optax.piecewise_constant_schedule(lr, {2000: 0.1})
     optimizer = optax.adam(learning_rate=lr_sched)
+    params = variables.pop("params")
 
     # Initialize the state
     t_state = train_state.TrainState.create(
@@ -188,16 +188,16 @@ def run(omegaConf: DictConfig) -> None:
     for i in range(nb_epochs):
         # We compute the gradients on a batch.
         rng_key, subkey = jax.random.split(rng_key)
-        (loss, aux), grads = gradient(subkey, t_state.params, vars, init_cells, targets)
+        (loss, aux), grads = gradient(subkey, t_state.params, variables, init_cells, targets)
 
         # Finally we update our parameters
         t_state = t_state.apply_gradients(grads=grads)
 
         with train_summary_writer.as_default():
-            tf.summary.scalar('loss', loss, step=i)
+            tf.summary.scalar("loss", loss, step=i)
 
         if i % 20 == 0:
-            logging.info(F"Iteration {i}, loss: {loss}")
+            logging.info(f"Iteration {i}, loss: {loss}")
 
             with train_summary_writer.as_default():
                 final_cells = aux[0]
@@ -207,13 +207,13 @@ def run(omegaConf: DictConfig) -> None:
                 tf.summary.image("Batch", vis[jnp.newaxis], step=i)
 
         if i % 500 == 0:
-            _, aux = eval_pipeline_fn(subkey, t_state.params, vars, init_cells[:1], targets)
+            _, aux = eval_pipeline_fn(subkey, t_state.params, variables, init_cells[:1], targets)
             all_cells = aux[0]
             render_video(
-                save_dir, all_cells, config['render_params'], colormaps, prefix=f"{str(i).zfill(4)}_neural_lenia"
+                save_dir, all_cells, config["render_params"], colormaps, prefix=f"{str(i).zfill(4)}_neural_lenia"
             )
             save_checkpoint(save_dir, t_state)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     run()

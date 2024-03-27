@@ -38,7 +38,7 @@ def poly_quad4(params: jnp.ndarray, X: jnp.ndarray):
     m = params[0]
     s = params[1]
 
-    out = 1 - (X - m)**2 / (9 * s**2)
+    out = 1 - (X - m) ** 2 / (9 * s**2)
     out = jnp.maximum(0, out)
     out = out**4
 
@@ -76,7 +76,7 @@ def gaussian(params: jnp.ndarray, X: jnp.ndarray):
     m = params[0]
     s = params[1]
 
-    out = ((X - m) / s)**2
+    out = ((X - m) / s) ** 2
     out = jnp.exp(-out / 2)
 
     return 2 * out - 1
@@ -113,7 +113,7 @@ def gaussian_target(params: jnp.ndarray, X: jnp.ndarray):
     m = params[0]
     s = params[1]
 
-    out = ((X - m) / s)**2
+    out = ((X - m) / s) ** 2
     out = jnp.exp(-out / 2)
 
     return out
@@ -155,7 +155,7 @@ def step(params: jnp.ndarray, X: jnp.ndarray):
     s = params[1]
 
     out = jnp.abs(X - m)
-    out = (out <= s)
+    out = out <= s
 
     return 2 * out - 1
 
@@ -254,11 +254,11 @@ def identity(params: jnp.ndarray, X: jnp.ndarray):
 
 
 register = {
-    'poly_quad4': poly_quad4,
-    'gaussian': gaussian,
-    'gaussian_target': gaussian_target,
-    'step': step,
-    'staircase': staircase,
-    'triangle': triangle,
-    'identity': identity
+    "poly_quad4": poly_quad4,
+    "gaussian": gaussian,
+    "gaussian_target": gaussian_target,
+    "step": step,
+    "staircase": staircase,
+    "triangle": triangle,
+    "identity": identity,
 }

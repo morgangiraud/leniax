@@ -7,8 +7,9 @@ from .loader import make_array_compressible
 from .perlin import generate_perlin_noise_2d
 
 
-def random_uniform(rng_key: jax.random.KeyArray, nb_init: int, world_size: List[int], R: float,
-                   gf_params: List) -> Tuple[jax.random.KeyArray, jnp.ndarray]:
+def random_uniform(
+    rng_key: jax.typing.ArrayLike, nb_init: int, world_size: List[int], R: float, gf_params: List
+) -> Tuple[jax.typing.ArrayLike, jnp.ndarray]:
     """Random uniform initial state
 
     Args:
@@ -24,7 +25,7 @@ def random_uniform(rng_key: jax.random.KeyArray, nb_init: int, world_size: List[
     rng_key, subkey = jax.random.split(rng_key)
 
     rand_shape = [nb_init] + world_size
-    maxvals = jnp.linspace(0.4, 1., nb_init)[:, jnp.newaxis, jnp.newaxis, jnp.newaxis]
+    maxvals = jnp.linspace(0.4, 1.0, nb_init)[:, jnp.newaxis, jnp.newaxis, jnp.newaxis]
     cells = jax.random.uniform(subkey, rand_shape, minval=0, maxval=maxvals)
 
     cells = make_array_compressible(cells)
@@ -33,12 +34,12 @@ def random_uniform(rng_key: jax.random.KeyArray, nb_init: int, world_size: List[
 
 
 def perlin(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     nb_init: int,
     world_size: List[int],
     R: float,
     gf_params: List,
-) -> Tuple[jax.random.KeyArray, jnp.ndarray]:
+) -> Tuple[jax.typing.ArrayLike, jnp.ndarray]:
     """Perlin noise initial state
 
     Args:
@@ -56,8 +57,9 @@ def perlin(
     res = [world_size[0] // (kernel_radius * 3), world_size[1] // (kernel_radius * 2)]
     min_mean_bound = gf_params[0]
     max_mean_bound = min(1, 3 * min_mean_bound)
-    scaling = jnp.array([min_mean_bound + i / nb_init * (max_mean_bound - min_mean_bound) for i in range(nb_init)],
-                        dtype=jnp.float32)
+    scaling = jnp.array(
+        [min_mean_bound + i / nb_init * (max_mean_bound - min_mean_bound) for i in range(nb_init)], dtype=jnp.float32
+    )
     scaling = scaling[:, jnp.newaxis, jnp.newaxis]
 
     rng_key, subkey = jax.random.split(rng_key)
@@ -78,12 +80,12 @@ def perlin(
 
 
 def cropped_perlin(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     nb_init: int,
     world_size: List[int],
     R: float,
     gf_params: List,
-) -> Tuple[jax.random.KeyArray, jnp.ndarray]:
+) -> Tuple[jax.typing.ArrayLike, jnp.ndarray]:
     """Cropped Perlin noise initial state
 
     Args:
@@ -106,9 +108,10 @@ def cropped_perlin(
     else:
         pad_right = pad_left
     init_cells = jnp.pad(
-        init_cells[:, :, 24:24 + size, 24:24 + size], ((0, 0), (0, 0), (pad_left, pad_right), (pad_left, pad_right)),
-        mode='constant',
-        constant_values=(0, 0)
+        init_cells[:, :, 24 : 24 + size, 24 : 24 + size],
+        ((0, 0), (0, 0), (pad_left, pad_right), (pad_left, pad_right)),
+        mode="constant",
+        constant_values=(0, 0),
     )
 
     init_cells = make_array_compressible(init_cells)
@@ -117,7 +120,7 @@ def cropped_perlin(
 
 
 register: Dict[str, Callable] = {
-    'random_uniform': random_uniform,
-    'perlin': perlin,
-    'cropped_perlin': cropped_perlin,
+    "random_uniform": random_uniform,
+    "perlin": perlin,
+    "cropped_perlin": cropped_perlin,
 }

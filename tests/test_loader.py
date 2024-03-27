@@ -8,7 +8,7 @@ from leniax import loader as leniax_loader
 from leniax.constant import NB_CHARS
 
 cfd = os.path.dirname(os.path.realpath(__file__))
-fixture_dir = os.path.join(cfd, 'fixtures')
+fixture_dir = os.path.join(cfd, "fixtures")
 
 
 class TestUtils(unittest.TestCase):
@@ -52,13 +52,13 @@ class TestUtils(unittest.TestCase):
     def test_compress_decompress_compress_yaml_gzip(self):
         max_val = NB_CHARS**2 - 1
         cells = jnp.array(np.arange(0, NB_CHARS**2, 8, dtype=np.int32) / max_val).reshape(32, 49)
-        yaml_fullpath = os.path.join(fixture_dir, 'compress_yaml.yaml')
+        yaml_fullpath = os.path.join(fixture_dir, "compress_yaml.yaml")
 
         st = leniax_loader.compress_array(cells)
-        with open(yaml_fullpath, 'w') as f:
-            yaml.dump({'cells': st}, f)
-        with open(yaml_fullpath, 'r') as f:
-            st_loads = yaml.safe_load(f)['cells']
+        with open(yaml_fullpath, "w") as f:
+            yaml.dump({"cells": st}, f)
+        with open(yaml_fullpath, "r") as f:
+            st_loads = yaml.safe_load(f)["cells"]
         os.remove(yaml_fullpath)
         cells_out = leniax_loader.decompress_array(st_loads)
 

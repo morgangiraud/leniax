@@ -8,7 +8,7 @@ import leniax.utils as leniax_utils
 from leniax.helpers import init_and_run
 
 cfd = os.path.dirname(os.path.realpath(__file__))
-fixture_dir = os.path.join(cfd, 'fixtures')
+fixture_dir = os.path.join(cfd, "fixtures")
 
 
 class TestPipeline(unittest.TestCase):
@@ -17,11 +17,11 @@ class TestPipeline(unittest.TestCase):
 
     def test_orbium(self):
         last_frame_fullpath = f"{fixture_dir}/orbium-test_last_frame.p"
-        with initialize(config_path='fixtures'):
+        with initialize(config_path="fixtures"):
             omegaConf = compose(config_name="orbium-test")
             config = leniax_utils.get_container(omegaConf, fixture_dir)
 
-        seed = config['run_params']['seed']
+        seed = config["run_params"]["seed"]
         rng_key = leniax_utils.seed_everything(seed)
 
         with open(last_frame_fullpath, "rb") as f:
@@ -36,11 +36,11 @@ class TestPipeline(unittest.TestCase):
 
     def test_orbium_scan(self):
         last_frame_fullpath = f"{fixture_dir}/orbium-test_last_frame.p"
-        with initialize(config_path='fixtures'):
+        with initialize(config_path="fixtures"):
             omegaConf = compose(config_name="orbium-test")
             config = leniax_utils.get_container(omegaConf, fixture_dir)
 
-        seed = config['run_params']['seed']
+        seed = config["run_params"]["seed"]
         rng_key = leniax_utils.seed_everything(seed)
 
         with open(last_frame_fullpath, "rb") as f:
@@ -55,11 +55,11 @@ class TestPipeline(unittest.TestCase):
 
     def test_orbium_scutium(self):
         last_frame_fullpath = f"{fixture_dir}/orbium-scutium-test_last_frame2.p"
-        with initialize(config_path='fixtures'):
+        with initialize(config_path="fixtures"):
             omegaConf = compose(config_name="orbium-scutium-test")
             config = leniax_utils.get_container(omegaConf, fixture_dir)
 
-        seed = config['run_params']['seed']
+        seed = config["run_params"]["seed"]
         rng_key = leniax_utils.seed_everything(seed)
 
         with open(last_frame_fullpath, "rb") as f:
@@ -74,11 +74,11 @@ class TestPipeline(unittest.TestCase):
 
     def test_orbium_scutium_fft(self):
         last_frame_fullpath = f"{fixture_dir}/orbium-scutium-test_last_frame2.p"
-        with initialize(config_path='fixtures'):
+        with initialize(config_path="fixtures"):
             omegaConf = compose(config_name="orbium-scutium-test")
             config = leniax_utils.get_container(omegaConf, fixture_dir)
 
-        seed = config['run_params']['seed']
+        seed = config["run_params"]["seed"]
         rng_key = leniax_utils.seed_everything(seed)
 
         with open(last_frame_fullpath, "rb") as f:
@@ -93,11 +93,11 @@ class TestPipeline(unittest.TestCase):
 
     def test_aquarium(self):
         last_frame_fullpath = f"{fixture_dir}/aquarium-test_last_frame.p"
-        with initialize(config_path='fixtures'):
+        with initialize(config_path="fixtures"):
             omegaConf = compose(config_name="aquarium-test")
             config = leniax_utils.get_container(omegaConf, fixture_dir)
 
-        seed = config['run_params']['seed']
+        seed = config["run_params"]["seed"]
         rng_key = leniax_utils.seed_everything(seed)
 
         with open(last_frame_fullpath, "rb") as f:
@@ -112,11 +112,11 @@ class TestPipeline(unittest.TestCase):
 
     def test_aquarium_fft(self):
         last_frame_fullpath = f"{fixture_dir}/aquarium-test_last_frame.p"
-        with initialize(config_path='fixtures'):
+        with initialize(config_path="fixtures"):
             omegaConf = compose(config_name="aquarium-test")
             config = leniax_utils.get_container(omegaConf, fixture_dir)
 
-        seed = config['run_params']['seed']
+        seed = config["run_params"]["seed"]
         rng_key = leniax_utils.seed_everything(seed)
 
         with open(last_frame_fullpath, "rb") as f:

@@ -19,9 +19,9 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
         The compute statistics function
     """
 
-    world_size = render_params['world_size']
-    R = world_params['R']
-    dt = 1. / world_params['T']
+    world_size = render_params["world_size"]
+    R = world_params["R"]
+    dt = 1.0 / world_params["T"]
 
     world_dims_axes = tuple(range(-len(world_size), 0, 1))
     non_batch_dims_axes = tuple(range(-(1 + len(world_size)), 0, 1))
@@ -61,7 +61,9 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
         # https://en.wikipedia.org/wiki/Image_moment
         # To avoid weird behaviours when species are crossing the frontiers, we need to compute stats
         # from a centered world
-        centered_cells, centered_field, _ = center_world(cells, field, potential, previous_total_shift_idx, world_dims_axes)
+        centered_cells, centered_field, _ = center_world(
+            cells, field, potential, previous_total_shift_idx, world_dims_axes
+        )
         positive_field = jnp.maximum(centered_field, 0)
 
         m_00 = centered_cells.sum(axis=non_batch_dims_axes)  # [N]
@@ -100,18 +102,18 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
         inertia = mass2_centroid.sum(axis=0)
 
         stats = {
-            'channel_mass': channel_mass,
-            'mass': mass,
-            'mass_volume': mass_volume,
-            'mass_density': mass_density,
-            'growth': growth,
-            'growth_volume': growth_volume,
-            'growth_density': growth_density,
-            'mass_speed': mass_speed,
-            'mass_angle_speed': mass_angle_speed,
-            'mass_growth_dist': mass_growth_dist,
-            'inertia': inertia,
-            'potential_volume': potential_volume,
+            "channel_mass": channel_mass,
+            "mass": mass,
+            "mass_volume": mass_volume,
+            "mass_density": mass_density,
+            "growth": growth,
+            "growth_volume": growth_volume,
+            "growth_density": growth_density,
+            "mass_speed": mass_speed,
+            "mass_angle_speed": mass_angle_speed,
+            "mass_growth_dist": mass_growth_dist,
+            "inertia": inertia,
+            "potential_volume": potential_volume,
         }
 
         shift_idx = mass_centroid.astype(jnp.int32).T
@@ -131,7 +133,7 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
 ###
 # Heuristics
 ###
-@functools.partial(jit, static_argnums=(1, ))
+@functools.partial(jit)
 def check_heuristics(stats: Dict[str, jnp.ndarray]) -> jnp.ndarray:
     """Check heuristics on statistic data
 
@@ -141,16 +143,17 @@ def check_heuristics(stats: Dict[str, jnp.ndarray]) -> jnp.ndarray:
     Returns:
         An array of boolean value indicating if the heuristics are valid for each timsteps
     """
-    def fn(carry: Dict, stat_t: Dict[str, jnp.ndarray]):
-        should_continue = carry['should_continue']
-        init_channel_mass = carry['init_channel_mass']
-        init_mass = carry['init_mass']
-        previous_mass = carry['previous_mass']
-        previous_sign = carry['previous_sign']
-        counters = carry['counters']
 
-        mass = stat_t['mass']
-        channel_mass = stat_t['channel_mass']
+    def fn(carry: Dict, stat_t: Dict[str, jnp.ndarray]):
+        should_continue = carry["should_continue"]
+        init_channel_mass = carry["init_channel_mass"]
+        init_mass = carry["init_mass"]
+        previous_mass = carry["previous_mass"]
+        previous_sign = carry["previous_sign"]
+        counters = carry["counters"]
+
+        mass = stat_t["mass"]
+        channel_mass = stat_t["channel_mass"]
         # cond = min_mass_heuristic(EPSILON, mass)
         # should_continue_cond = cond
         # cond = max_mass_heuristic(init_mass, mass)
@@ -161,36 +164,36 @@ def check_heuristics(stats: Dict[str, jnp.ndarray]) -> jnp.ndarray:
         should_continue_cond *= cond
 
         sign = jnp.sign(mass - previous_mass)
-        monotone_counter = counters['nb_monotone_step']
-        cond, counters['nb_monotone_step'] = monotonic_heuristic(sign, previous_sign, monotone_counter)
+        monotone_counter = counters["nb_monotone_step"]
+        cond, counters["nb_monotone_step"] = monotonic_heuristic(sign, previous_sign, monotone_counter)
         should_continue_cond *= cond
 
-        mass_volume = stat_t['mass_volume']
-        mass_volume_counter = counters['nb_max_volume_step']
-        cond, counters['nb_max_volume_step'] = mass_volume_heuristic(mass_volume, mass_volume_counter)
+        mass_volume = stat_t["mass_volume"]
+        mass_volume_counter = counters["nb_max_volume_step"]
+        cond, counters["nb_max_volume_step"] = mass_volume_heuristic(mass_volume, mass_volume_counter)
         should_continue_cond *= cond
 
         should_continue *= should_continue_cond
 
         new_carry = {
-            'should_continue': should_continue,
-            'init_channel_mass': init_channel_mass,
-            'init_mass': init_mass,
-            'previous_mass': mass,
-            'previous_sign': sign,
-            'counters': counters,
+            "should_continue": should_continue,
+            "init_channel_mass": init_channel_mass,
+            "init_mass": init_mass,
+            "previous_mass": mass,
+            "previous_sign": sign,
+            "counters": counters,
         }
 
         return new_carry, should_continue
 
-    N = stats['mass'].shape[1]
+    N = stats["mass"].shape[1]
     init_carry = {
-        'should_continue': jnp.ones(N),
-        'init_channel_mass': stats['channel_mass'][0],
-        'init_mass': stats['mass'][0],
-        'previous_mass': stats['mass'][0],
-        'previous_sign': jnp.zeros(N),
-        'counters': init_counters(N),
+        "should_continue": jnp.ones(N),
+        "init_channel_mass": stats["channel_mass"][0],
+        "init_mass": stats["mass"][0],
+        "previous_mass": stats["mass"][0],
+        "previous_sign": jnp.zeros(N),
+        "counters": init_counters(N),
     }
     _, continue_stat = jax.lax.scan(fn, init_carry, stats, unroll=1)
 
@@ -215,9 +218,9 @@ def init_counters(N: int) -> Dict[str, jnp.ndarray]:
         Adictionnary of counters
     """
     return {
-        'nb_monotone_step': jnp.zeros(N, dtype=jnp.int32),
-        'nb_slow_mass_step': jnp.zeros(N, dtype=jnp.int32),
-        'nb_max_volume_step': jnp.zeros(N, dtype=jnp.int32),
+        "nb_monotone_step": jnp.zeros(N, dtype=jnp.int32),
+        "nb_slow_mass_step": jnp.zeros(N, dtype=jnp.int32),
+        "nb_max_volume_step": jnp.zeros(N, dtype=jnp.int32),
     }
 
 
@@ -299,7 +302,7 @@ def monotonic_heuristic(
     Returns:
         A tuple representing a boolean array of shape ``[N]`` and the counter
     """
-    sign_cond = (sign == previous_sign)
+    sign_cond = sign == previous_sign
     monotone_counter = monotone_counter * sign_cond + 1
     should_continue_cond = monotone_counter <= MONOTONIC_STOP_STEP
 
@@ -310,12 +313,13 @@ def monotonic_heuristic(
 # This number comes from the early days when I set the threshold
 # at 10% of a 128*128 ~= 1600 pixels with a kernel radius of 13
 # which gives a volume threshold of 1600 / 13^2 ~= 9.5
-MASS_VOLUME_THRESHOLD = 10.
+MASS_VOLUME_THRESHOLD = 10.0
 MASS_VOLUME_STOP_STEP = 128
 
 
-def mass_volume_heuristic(mass_volume: jnp.ndarray,
-                          mass_volume_counter: jnp.ndarray) -> Tuple[jnp.ndarray, jnp.ndarray]:
+def mass_volume_heuristic(
+    mass_volume: jnp.ndarray, mass_volume_counter: jnp.ndarray
+) -> Tuple[jnp.ndarray, jnp.ndarray]:
     """Check if the mass volume is above the threshold for too manye timesteps
 
     Args:
@@ -324,7 +328,7 @@ def mass_volume_heuristic(mass_volume: jnp.ndarray,
 
     Returns:
         A tuple representing a boolean array of shape ``[N]`` and the counter
-    """
+    """  # noqa: E501
 
     volume_cond = jnp.array(mass_volume > MASS_VOLUME_THRESHOLD)
     mass_volume_counter = mass_volume_counter * volume_cond + 1

@@ -6,14 +6,14 @@
 # Usage:
 #   pip install .[all] .[examples]
 #   bash tests/examples.sh
-CURRENT_DIR=$(dirname "$(realpath -s "$0")")
+CURRENT_DIR=$(dirname "$(realpath "$0")")
 FIXTURES_DIR=$CURRENT_DIR/fixtures
 TMPDIR=$CURRENT_DIR/hydra_tmp
 
 set -e  # Exit if any of the commands fail.
 set -x  # Print out commands as they are run.
 
-python examples/cgol.py  render_params.pixel_size=1 render_params.world_size='[64, 64]' run_params.max_run_iter=8 ++other.log_level=30
+python examples/cgol.py render_params.pixel_size=1 render_params.world_size='[64, 64]' run_params.max_run_iter=8 ++other.log_level=30
 python examples/run.py -cp $FIXTURES_DIR -cn orbium-test render_params.pixel_size=1 render_params.size_power2=6 run_params.max_run_iter=8 ++other.log_level=30
 python examples/search_for_init.py -cp $FIXTURES_DIR -cn orbium-test render_params.pixel_size=1 render_params.size_power2=6 run_params.max_run_iter=8 ++run_params.nb_init_search=3 ++other.log_level=30
 python examples/search_for_init_mem_optimized.py -cp $FIXTURES_DIR -cn orbium-test render_params.pixel_size=1 run_params.max_run_iter=8 ++run_params.nb_init_search=3 ++other.log_level=30

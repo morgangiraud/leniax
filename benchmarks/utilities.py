@@ -37,7 +37,7 @@ def estimate_repetitions(func, args=(), target_time=10, powers_of=10):
 
     time_per_rep = t.elapsed
     exponent = math.log(target_time / time_per_rep, powers_of)
-    num_reps = int(powers_of**round(exponent))
+    num_reps = int(powers_of ** round(exponent))
     return max(powers_of, num_reps)
 
 
@@ -97,10 +97,12 @@ def format_output(stats_df, benchmark_title, device="cpu"):
     ]
     out.append("-" * len(out[-1]))
     out.append(stats_df.to_string())
-    out.extend([
-        "",
-        "(time in wall seconds, less is better; delta is computed in the other direction: 1 is the slowest)",
-    ])
+    out.extend(
+        [
+            "",
+            "(time in wall seconds, less is better; delta is computed in the other direction: 1 is the slowest)",
+        ]
+    )
 
     return "\n".join(out)
 
@@ -118,7 +120,7 @@ def check_consistency(res1, res2):
 
 
 def get_task(task_id):
-    task_module = importlib.import_module(f".{task_id}", 'tasks')
+    task_module = importlib.import_module(f".{task_id}", "tasks")
 
     return task_module, task_id
 
@@ -126,7 +128,7 @@ def get_task(task_id):
 def update_results(results_fullpath, stats_df):
     if os.path.isfile(results_fullpath):
         results_df = pd.read_json(results_fullpath)
-        results_df = results_df.set_index(['job_id', 'day', 'size', 'task']).sort_index()
+        results_df = results_df.set_index(["job_id", "day", "size", "task"]).sort_index()
 
         results_df = stats_df.combine_first(results_df)
     else:
@@ -147,9 +149,7 @@ def setup_jax(device):
 
     os.environ.update(
         XLA_FLAGS=(
-            "--xla_cpu_multi_thread_eigen=false "
-            "intra_op_parallelism_threads=1 "
-            "inter_op_parallelism_threads=1 "
+            "--xla_cpu_multi_thread_eigen=false " "intra_op_parallelism_threads=1 " "inter_op_parallelism_threads=1 "
         ),
     )
 
@@ -161,6 +161,6 @@ def setup_jax(device):
 
     if device == "tpu":
         config.FLAGS.jax_platforms = "tpu_driver"
-        config.FLAGS.jax_backend_target = "grpc://" + os.environ['COLAB_TPU_ADDR']
+        config.FLAGS.jax_backend_target = "grpc://" + os.environ["COLAB_TPU_ADDR"]
 
     return jax

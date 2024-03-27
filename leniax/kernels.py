@@ -19,6 +19,7 @@ class KernelMapping(object):
         gf_params: list of growth function slug grouped by channel of shape ``[nb_channels, max_nb_kernels]``
         kernels_weight_per_channel: list of weights grouped by channel of shape ``[nb_channels, nb_kernels]``
     """
+
     cin_kernels: List[List[int]]
     cin_k_params: List[List]
     cin_kfs: List[List[str]]
@@ -33,7 +34,7 @@ class KernelMapping(object):
         self.cin_kfs = [[] for _ in range(nb_channels)]
         self.cin_gfs = [[] for _ in range(nb_channels)]
         self.cin_gf_params = [[] for _ in range(nb_channels)]
-        self.kernels_weight_per_channel = [[0.] * nb_kernels for _ in range(nb_channels)]
+        self.kernels_weight_per_channel = [[0.0] * nb_kernels for _ in range(nb_channels)]
 
     def get_k_params(self) -> jnp.ndarray:
         """Get all kernel params, flattened
@@ -87,9 +88,9 @@ def get_kernels_and_mapping(
     kernels_list = []
     mapping = KernelMapping(nb_channels, len(kernels_params))
     # We need to sort those kernels_params to make sure kernels_weight_per_channel is in the right order
-    kernels_params.sort(key=lambda d: d['c_in'])
+    kernels_params.sort(key=lambda d: d["c_in"])
     for kernel_idx, param in enumerate(kernels_params):
-        k = register[param['k_slug']](R, param['k_params'], param['kf_slug'], param['kf_params'])
+        k = register[param["k_slug"]](R, param["k_params"], param["kf_slug"], param["kf_params"])
         padding = [[0, 0]]
         for ws, ks in zip(world_size, k.shape[1:]):
             pad_needed = ws - ks
@@ -236,11 +237,13 @@ def ellipse_2d(R, k_params: List, kf_slug: str, kf_params: jnp.ndarray) -> jnp.n
     coords = jnp.indices([k_radius_px * 2, k_radius_px * 2])  # [nb_dims, dim_0, dim_1]
     centered_coords = (coords - midpoint) / (r * R)  # [nb_dims, dim_0, dim_1]
     # Rotated distances from the center of the grid
-    rot_centered_coords = jnp.stack([
-        centered_coords[0] * jnp.cos(theta) + centered_coords[1] * jnp.sin(theta),
-        -centered_coords[0] * jnp.sin(theta) + centered_coords[1] * jnp.cos(theta)
-    ])
-    distances = jnp.sqrt((rot_centered_coords[0] / a)**2 + (rot_centered_coords[1] / b)**2)
+    rot_centered_coords = jnp.stack(
+        [
+            centered_coords[0] * jnp.cos(theta) + centered_coords[1] * jnp.sin(theta),
+            -centered_coords[0] * jnp.sin(theta) + centered_coords[1] * jnp.cos(theta),
+        ]
+    )
+    distances = jnp.sqrt((rot_centered_coords[0] / a) ** 2 + (rot_centered_coords[1] / b) ** 2)
 
     nb_b = bs.shape[0]
     B_dist = nb_b * distances  # scale distances by the number of modes
@@ -286,11 +289,13 @@ def oriented_ellipse_2d(R, k_params: List, kf_slug: str, kf_params: jnp.ndarray)
     coords = jnp.indices([k_radius_px * 2, k_radius_px * 2])  # [nb_dims, dim_0, dim_1]
     centered_coords = (coords - midpoint) / (r * R)  # [nb_dims, dim_0, dim_1]
     # Rotated distances from the center of the grid
-    rot_centered_coords = jnp.stack([
-        centered_coords[0] * jnp.cos(theta) + centered_coords[1] * jnp.sin(theta),
-        -centered_coords[0] * jnp.sin(theta) + centered_coords[1] * jnp.cos(theta)
-    ])
-    distances = jnp.sqrt((rot_centered_coords[0] / a)**2 + (rot_centered_coords[1] / b)**2)
+    rot_centered_coords = jnp.stack(
+        [
+            centered_coords[0] * jnp.cos(theta) + centered_coords[1] * jnp.sin(theta),
+            -centered_coords[0] * jnp.sin(theta) + centered_coords[1] * jnp.cos(theta),
+        ]
+    )
+    distances = jnp.sqrt((rot_centered_coords[0] / a) ** 2 + (rot_centered_coords[1] / b) ** 2)
 
     nb_b = bs.shape[0]
     B_dist = nb_b * distances  # scale distances by the number of modes
@@ -310,8 +315,8 @@ def oriented_ellipse_2d(R, k_params: List, kf_slug: str, kf_params: jnp.ndarray)
 
 
 register: Dict[str, Callable] = {
-    'raw': raw,
-    'circle_2d': circle_2d,
-    'ellipse_2d': ellipse_2d,
-    'oriented_ellipse_2d': oriented_ellipse_2d,
+    "raw": raw,
+    "circle_2d": circle_2d,
+    "ellipse_2d": ellipse_2d,
+    "oriented_ellipse_2d": oriented_ellipse_2d,
 }

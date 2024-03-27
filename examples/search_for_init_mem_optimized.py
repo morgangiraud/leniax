@@ -10,6 +10,7 @@ In this version, we do not store temporary states, we only store statistics.
 Usage:
     ``python examples/run.py -cn config_name -cp config_path``
 """
+
 import time
 import os
 import logging
@@ -34,11 +35,11 @@ absl_logging.set_verbosity(absl_logging.ERROR)
 # python examples/run.py render_params.world_size='[512, 512]' world_params.scale=4
 ###
 cdir = os.path.dirname(os.path.realpath(__file__))
-config_path = os.path.join(cdir, '..', 'conf', 'species', '2d', '1c-1k')
+config_path = os.path.join(cdir, "..", "conf", "species", "2d", "1c-1k")
 config_name = "config_init_search"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def search(omegaConf: DictConfig) -> None:
     config = leniax_utils.get_container(omegaConf, config_path)
     leniax_utils.set_log_level(config)
@@ -49,7 +50,7 @@ def search(omegaConf: DictConfig) -> None:
     logging.info(f"Output directory: {parent_dir}")
 
     # We seed the whole python environment.
-    rng_key = leniax_utils.seed_everything(config['run_params']['seed'])
+    rng_key = leniax_utils.seed_everything(config["run_params"]["seed"])
 
     # The memory optimized function is very generic and can run multiple simulations
     # with multiple initial states in parallel.
@@ -85,13 +86,14 @@ def search(omegaConf: DictConfig) -> None:
         total_time = time.time() - start_time
         nb_iter_done = len(all_cells)
         logging.info(
-            f"Simulation: stop. {nb_iter_done} states computed in {total_time:.2f} seconds, {nb_iter_done / total_time:.2f} fps."
+            f"""Simulation: stop. {nb_iter_done} states computed in {total_time:.2f} seconds, \
+                {nb_iter_done / total_time:.2f} fps."""
         )
 
         logging.info("Compression: start")
         start_time = time.time()
-        config['run_params']['init_cells'] = leniax_loader.compress_array(all_cells[0])
-        config['run_params']['cells'] = leniax_loader.compress_array(leniax_utils.center_and_crop(all_cells[-1]))
+        config["run_params"]["init_cells"] = leniax_loader.compress_array(all_cells[0])
+        config["run_params"]["cells"] = leniax_loader.compress_array(leniax_utils.center_and_crop(all_cells[-1]))
         leniax_utils.save_config(save_dir, config)
         total_time = time.time() - start_time
         logging.info(f"Compression: stop. Done in {total_time:.2f} seconds.")
@@ -103,5 +105,5 @@ def search(omegaConf: DictConfig) -> None:
         logging.info(f"Assets production: stop. Done in {total_time:.2f} seconds.")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     search()

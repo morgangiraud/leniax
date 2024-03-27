@@ -55,24 +55,24 @@ docs: ## generate Sphinx HTML documentation, including API docs
 ##
 # CI
 ###
-yapf:
-	yapf --style tox.ini -r -i leniax/. tests/. examples/. scripts/. tools/. benchmarks/.
+format:
+	ruff format leniax/. tests/. examples/. scripts/. tools/. benchmarks/.
 
 lint:
-	flake8 leniax/. tests/. examples/. scripts/. tools/. benchmarks/.
+	ruff check leniax/. tests/. examples/. scripts/. tools/. benchmarks/.
 
 typecheck:
-	mypy $(CURRENT_DIR)/leniax $(CURRENT_DIR)/examples $(CURRENT_DIR)/scripts
+	mypy --check-untyped-defs $(CURRENT_DIR)/leniax $(CURRENT_DIR)/examples $(CURRENT_DIR)/scripts
 
 test:
 	pytest --disable-pytest-warnings tests
 
 test-examples: ## test examples are working
-	bash tests/examples.sh
+	sh tests/examples.sh
 
 ci: lint typecheck test test-examples
 
-.PHONY: typecheck yapf lint test test-examples ci
+.PHONY: typecheck format lint test test-examples ci
 
 ###
 # Deploy

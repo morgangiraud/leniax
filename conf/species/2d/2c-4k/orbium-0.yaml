@@ -1,3 +1,7 @@
+hydra:
+  job:
+    chdir: true
+    
 algo:
   batch_size: 10
   budget: 5120

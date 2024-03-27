@@ -1,3 +1,7 @@
+hydra:
+  job:
+    chdir: true
+    
 # Lenia world parameters
 world_params:
   R: 13

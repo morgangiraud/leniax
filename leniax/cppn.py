@@ -8,13 +8,13 @@ import numpy as np
 import jax.numpy as jnp
 from jax import random, jit
 from jax.nn.initializers import glorot_normal
-from jax.experimental import stax, optimizers
+from jax.example_libraries import stax, optimizers
 from jax._src.nn.initializers import _compute_fans
 
 from .utils import get_image
 
 cdir = os.path.dirname(os.path.realpath(__file__))
-tmp_dir = os.path.join(cdir, '..', 'tmp')
+tmp_dir = os.path.join(cdir, "..", "tmp")
 
 
 ###
@@ -22,8 +22,9 @@ tmp_dir = os.path.join(cdir, '..', 'tmp')
 ###
 def Dense(out_dim, W_init=glorot_normal(), b_init=glorot_normal()):
     """(Custom) Layer constructor function for a dense (fully-connected) layer."""
+
     def init_fun(rng, input_shape):
-        output_shape = input_shape[:-1] + (out_dim, )
+        output_shape = input_shape[:-1] + (out_dim,)
         k1, k2 = random.split(rng)
         # the below line is different from the original jax's Dense
         W, b = W_init(k1, (input_shape[-1], out_dim)), b_init(k2, (input_shape[-1], out_dim))
@@ -80,7 +81,7 @@ def bias_uniform(in_axis=-2, out_axis=-1, dtype=jnp.float32):
         shape = jax.core.as_named_shape(shape)
         fan_in, fan_out = _compute_fans(shape, in_axis, out_axis)
         variance = jnp.sqrt(1 / fan_in)
-        return random.uniform(key, (int(fan_out), ), dtype, minval=-variance, maxval=variance)
+        return random.uniform(key, (int(fan_out),), dtype, minval=-variance, maxval=variance)
 
     return init
 
@@ -129,7 +130,7 @@ class Siren:
         return self.net_apply(net_params, x)
 
 
-class ImageCPPN():
+class ImageCPPN:
     def __init__(self, layers, n_channel, omega, rng_seed=None):
         self.net = Siren(2, layers, n_channel, omega, rng_seed)
         self.net_params = self.net.init_params
@@ -141,7 +142,7 @@ class ImageCPPN():
             x = data["input"]
             y = data["output"]
             output = self.net.f(net_params, x)
-            return jnp.mean((output - y)**2)
+            return jnp.mean((output - y) ** 2)
 
         return loss_func
 
@@ -182,7 +183,7 @@ class JaxOptimizer:
         return self.get_params(self.opt_state)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     rng_seed = 1
 
     # Properties
@@ -205,7 +206,7 @@ if __name__ == '__main__':
     mesh = np.meshgrid(i, j, indexing="ij")
     xy = np.stack(mesh, axis=-1).reshape(-1, 2)
 
-    with open(os.path.join(tmp_dir, 'cells.p'), 'rb') as f:
+    with open(os.path.join(tmp_dir, "cells.p"), "rb") as f:
         cells = np.load(f)
         target_cell = cells[200].reshape(-1, 1)
 
@@ -222,15 +223,15 @@ if __name__ == '__main__':
     model.update_net_params(params)
     out = model.forward(data["input"])
 
-    colormap = plt.get_cmap('plasma')
+    colormap = plt.get_cmap("plasma")
 
     out = out.reshape(1, height, width)
     pixel_size = 1
     img = get_image(out, pixel_size, colormap)
-    with open(os.path.join(tmp_dir, "cppn.png"), 'wb') as f:
-        img.save(f, format='png')
+    with open(os.path.join(tmp_dir, "cppn.png"), "wb") as f:  # type: ignore
+        img.save(f, format="png")
 
     target_out = target_cell.reshape(1, height, width)
     target_img = get_image(target_out, pixel_size, colormap)
-    with open(os.path.join(tmp_dir, "cppn_target.png"), 'wb') as f:
-        target_img.save(f, format='png')
+    with open(os.path.join(tmp_dir, "cppn_target.png"), "wb") as f:  # type: ignore
+        target_img.save(f, format="png")

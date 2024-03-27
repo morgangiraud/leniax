@@ -10,4 +10,4 @@ START_CHECK_STOP = 10
 # The number of steps plotted in the truncated graph
 NB_STATS_STEPS = 128
 # Number of characters used of the custom encoding scheme
-NB_CHARS = (ord('Z') - ord('A')) + (ord('z') - ord('a')) + (ord('þ') - ord('À'))
+NB_CHARS = (ord("Z") - ord("A")) + (ord("z") - ord("a")) + (ord("þ") - ord("À"))

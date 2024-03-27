@@ -128,7 +128,7 @@ def gauss(params: jnp.ndarray, X: jnp.ndarray):
     """
     q = params[0]
 
-    out = ((X - q) / (0.3 * q))**2
+    out = ((X - q) / (0.3 * q)) ** 2
     out = jnp.exp(-out / 2)
 
     return out
@@ -251,11 +251,11 @@ def triangle(params: jnp.ndarray, X: jnp.ndarray):
 
 
 register: Dict[str, Callable] = {
-    'poly_quad': poly_quad,
-    'gauss_bump': gauss_bump,
-    'gauss': gauss,
-    'step': step,
-    'threshold': threshold,
-    'staircase': staircase,
-    'triangle': triangle,
+    "poly_quad": poly_quad,
+    "gauss_bump": gauss_bump,
+    "gauss": gauss,
+    "step": step,
+    "threshold": threshold,
+    "staircase": staircase,
+    "triangle": triangle,
 }

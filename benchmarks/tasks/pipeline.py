@@ -18,8 +18,8 @@ def K_init(rng, shape):
 
 
 def all_states_loss_fn(rng_key, preds, targets):
-    x = preds['cells']
-    x_true = targets['cells']
+    x = preds["cells"]
+    x_true = targets["cells"]
 
     loss = jnp.mean(jnp.square(x - x_true))
 
@@ -33,8 +33,7 @@ class BenchModel(nn.Module):
 
     @nn.compact
     def __call__(self, rng_key, cells_state, dt=1.0):
-
-        K = self.param('K', K_init, self.K_shape)
+        K = self.param("K", K_init, self.K_shape)
         potential = self.get_potential_fn(cells_state, K)
 
         y = potential
@@ -49,33 +48,33 @@ class BenchModel(nn.Module):
 
 
 def make_run_fn(rng_key, config, multiplier):
-    config['bench']['nb_k'] *= multiplier
-    config['world_params']['R'] = int(config['world_params']['R'] * math.log(multiplier + 2))
-    config['world_params']['nb_channels'] *= multiplier
-    config['run_params']['nb_init_search'] *= multiplier
-    config['run_params']['max_run_iter'] *= multiplier
+    config["bench"]["nb_k"] *= multiplier
+    config["world_params"]["R"] = int(config["world_params"]["R"] * math.log(multiplier + 2))
+    config["world_params"]["nb_channels"] *= multiplier
+    config["run_params"]["nb_init_search"] *= multiplier
+    config["run_params"]["max_run_iter"] *= multiplier
 
-    R = config['world_params']['R']
-    T = config['world_params']['T']
-    C = config['world_params']['nb_channels']
-    N_init = config['run_params']['nb_init_search']
-    world_size = config['render_params']['world_size']
-    max_iter = config['run_params']['max_run_iter']
+    R = config["world_params"]["R"]
+    T = config["world_params"]["T"]
+    C = config["world_params"]["nb_channels"]
+    N_init = config["run_params"]["nb_init_search"]
+    world_size = config["render_params"]["world_size"]
+    max_iter = config["run_params"]["max_run_iter"]
     cells_shape = [N_init] + world_size + [C]
 
     subkeys = jax.random.split(rng_key)
     init_cells = jax.random.uniform(subkeys[0], [N_init] + world_size + [C])
-    targets = {'cells': jax.random.uniform(subkeys[1], [N_init] + world_size + [C])}
+    targets = {"cells": jax.random.uniform(subkeys[1], [N_init] + world_size + [C])}
 
     K_shape = (2 * R, 2 * R, 1, 32)
     m = BenchModel(
         features=[4, C],
         K_shape=K_shape,
-        get_potential_fn=build_get_potential_fn(K_shape, fft=False, channel_first=False)
+        get_potential_fn=build_get_potential_fn(K_shape, fft=False, channel_first=False),
     )
     rng_key, subkey = jax.random.split(rng_key)
     variables = m.init(rng_key, subkey, jnp.ones(cells_shape))
-    vars, params = variables.pop('params')
+    vars, params = variables.pop("params")
     del variables  # Delete variables to avoid wasting resources
 
     t_state = train_state.TrainState.create(

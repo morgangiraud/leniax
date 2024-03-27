@@ -12,8 +12,8 @@ def render_video(
     all_cells: jnp.ndarray,
     render_params: Dict,
     colormaps: Union[List, Any],
-    prefix: str = '',
-    transparent_bg: bool = False
+    prefix: str = "",
+    transparent_bg: bool = False,
 ):
     """Render a Leniax video
 
@@ -41,50 +41,48 @@ def render_video(
         transparent_bg: Set to ``True`` to make the background transparent.
     """
     assert len(all_cells.shape) == 4  # [nb_iter, C, H, W]
-    if type(colormaps) != list:
+    if not isinstance(colormaps, list):
         colormaps = [colormaps]
-    if prefix == '':
-        prefix = 'beast'
+    if prefix == "":
+        prefix = "beast"
 
     np_all_cells = np.array(all_cells)
     nb_iter_done = len(np_all_cells)
-    width = np_all_cells[0].shape[-1] * render_params['pixel_size']
-    height = np_all_cells[0].shape[-2] * render_params['pixel_size']
+    width = np_all_cells[0].shape[-1] * render_params["pixel_size"]
+    height = np_all_cells[0].shape[-2] * render_params["pixel_size"]
 
     all_outputs_fullpath = []
     for colormap in colormaps:
         process = ffmpeg.input(
-            'pipe:',
-            format='rawvideo',
-            pix_fmt='rgba',
+            "pipe:",
+            format="rawvideo",
+            pix_fmt="rgba",
             s=f"{width}x{height}",
             framerate=30,
         )
 
         if transparent_bg:
             output_fullpath = os.path.join(save_dir, f"{prefix}_{colormap.name}_{width}_{height}.mkv")  # type: ignore
-            process = process.output(
-                output_fullpath, vcodec="ffv1"
-            ).overwrite_output().run_async(
-                pipe_stdin=True, quiet=True
+            process = (
+                process.output(output_fullpath, vcodec="ffv1").overwrite_output().run_async(pipe_stdin=True, quiet=True)
             )
 
         else:
             output_fullpath = os.path.join(save_dir, f"{prefix}_{colormap.name}_{width}_{height}.mp4")  # type: ignore
-            process = process.output(
-                output_fullpath,
-                preset='slow',
-                movflags='faststart',
-                pix_fmt='yuv420p',
-                **{
-                    'c:v': 'libx264', 'profile:v': 'high'
-                },
-            ).overwrite_output().run_async(
-                pipe_stdin=True, quiet=True
+            process = (
+                process.output(
+                    output_fullpath,
+                    preset="slow",
+                    movflags="faststart",
+                    pix_fmt="yuv420p",
+                    **{"c:v": "libx264", "profile:v": "high"},
+                )
+                .overwrite_output()
+                .run_async(pipe_stdin=True, quiet=True)
             )
 
         for i in range(nb_iter_done):
-            img = get_image(np_all_cells[i], render_params['pixel_size'], colormap)
+            img = get_image(np_all_cells[i], render_params["pixel_size"], colormap)
             process.stdin.write(img.tobytes())
 
         process.stdin.close()
@@ -109,17 +107,17 @@ def render_gif(video_fullpath):
     Args:
         video_fullpath: Fullpath of a video.
     """
-    output_fullpath = os.path.splitext(video_fullpath)[0] + '.gif'
+    output_fullpath = os.path.splitext(video_fullpath)[0] + ".gif"
 
     probe = ffmpeg.probe(video_fullpath)
-    video_stream = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'), None)
-    width = int(video_stream['width'])
+    video_stream = next((stream for stream in probe["streams"] if stream["codec_type"] == "video"), None)
+    width = int(video_stream["width"])  # type: ignore
 
-    split = ffmpeg.input(video_fullpath).filter('scale', width, -1, flags='lanczos').filter('fps', fps=30).split()
+    split = ffmpeg.input(video_fullpath).filter("scale", width, -1, flags="lanczos").filter("fps", fps=30).split()
 
-    palette = split[0].filter('palettegen')
+    palette = split[0].filter("palettegen")
 
-    ffmpeg_cmd = ffmpeg.filter([split[1], palette], 'paletteuse').output(output_fullpath).overwrite_output()
+    ffmpeg_cmd = ffmpeg.filter([split[1], palette], "paletteuse").output(output_fullpath).overwrite_output()
 
     ffmpeg_cmd.run(quiet=True)
 
@@ -149,23 +147,23 @@ def render_qd_search(output_fullpath, framerate=10):
         framerate: Frame rate of the video.
     """
     inputs = [
-        '%4d-emitter_0.png',
-        '%4d-emitter_1.png',
-        '%4d-emitter_2.png',
-        '%4d-emitter_3.png',
-        '%4d-archive_ccdf.png',
-        '%4d-archive_heatmap.png',
+        "%4d-emitter_0.png",
+        "%4d-emitter_1.png",
+        "%4d-emitter_2.png",
+        "%4d-emitter_3.png",
+        "%4d-archive_ccdf.png",
+        "%4d-archive_heatmap.png",
     ]
     ffmpeg_inputs = []
     for i_str in inputs:
         ffmpeg_inputs.append(ffmpeg.input(i_str, framerate=framerate))
-    h1 = ffmpeg.filter(ffmpeg_inputs[:2], 'hstack')
-    h2 = ffmpeg.filter(ffmpeg_inputs[2:4], 'hstack')
-    h3 = ffmpeg.filter(ffmpeg_inputs[4:6], 'hstack')
-    v1 = ffmpeg.filter([h1, h2], 'vstack')
-    v2 = ffmpeg.filter([v1, h3], 'vstack')
+    h1 = ffmpeg.filter(ffmpeg_inputs[:2], "hstack")
+    h2 = ffmpeg.filter(ffmpeg_inputs[2:4], "hstack")
+    h3 = ffmpeg.filter(ffmpeg_inputs[4:6], "hstack")
+    v1 = ffmpeg.filter([h1, h2], "vstack")
+    v2 = ffmpeg.filter([v1, h3], "vstack")
     ffmpeg_cmd = v2.output(
-        output_fullpath, crf=20, preset='slower', movflags='faststart', pix_fmt='yuv420p'
+        output_fullpath, crf=20, preset="slower", movflags="faststart", pix_fmt="yuv420p"
     ).overwrite_output()
 
     ffmpeg_cmd.run(quiet=True)

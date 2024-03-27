@@ -7,6 +7,7 @@ Given a configuration, this examples sample slightly different configuratin unti
 Usage:
     ``python examples/run.py -cn config_name -cp config_path``
 """
+
 import time
 import os
 import logging
@@ -28,11 +29,11 @@ absl_logging.set_verbosity(absl_logging.ERROR)
 # python examples/run.py render_params.world_size='[512, 512]' world_params.scale=4
 ###
 cdir = os.path.dirname(os.path.realpath(__file__))
-config_path = os.path.join(cdir, '..', 'conf', 'species', '2d', '1c-1k')
+config_path = os.path.join(cdir, "..", "conf", "species", "2d", "1c-1k")
 config_name = "config_init_search"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def search(omegaConf: DictConfig) -> None:
     config = leniax_utils.get_container(omegaConf, config_path)
     leniax_utils.set_log_level(config)
@@ -43,7 +44,7 @@ def search(omegaConf: DictConfig) -> None:
     logging.info(f"Output directory: {save_dir}")
 
     # We seed the whole python environment.
-    rng_key = leniax_utils.seed_everything(config['run_params']['seed'])
+    rng_key = leniax_utils.seed_everything(config["run_params"]["seed"])
 
     # This is the main call which runs and returns data of the simulation
     # the JAX PRNG key and the configuration parameters are mandatory.
@@ -59,16 +60,16 @@ def search(omegaConf: DictConfig) -> None:
     best, nb_mut_done = leniax_helpers.search_for_mutation(
         rng_key, config, nb_scale_for_stability=1, use_init_cells=True, fft=True
     )
-    all_cells = best['all_cells'][:int(best['N'])]
-    stats_dict = {k: v.squeeze() for k, v in best['all_stats'].items()}
+    all_cells = best["all_cells"][: int(best["N"])]
+    stats_dict = {k: v.squeeze() for k, v in best["all_stats"].items()}
     logging.info(f"Search: stop. {nb_mut_done} mutations tested in {time.time() - start_time:.2f}.")
     logging.info(f"Search: best run length: {best['N']}")
 
     logging.info("Compression: start")
     start_time = time.time()
     config = best["config"]
-    config['run_params']['init_cells'] = leniax_loader.compress_array(all_cells[0])
-    config['run_params']['cells'] = leniax_loader.compress_array(leniax_utils.center_and_crop(all_cells[-1]))
+    config["run_params"]["init_cells"] = leniax_loader.compress_array(all_cells[0])
+    config["run_params"]["cells"] = leniax_loader.compress_array(leniax_utils.center_and_crop(all_cells[-1]))
     leniax_utils.save_config(save_dir, config)
     # # Use the following with care, it overwrites the original configuration
     # if best['N'] == config['run_params']['max_run_iter']:
@@ -85,5 +86,5 @@ def search(omegaConf: DictConfig) -> None:
     logging.info(f"Assets production: stop. Done in {total_time:.2f} seconds.")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     search()

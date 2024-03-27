@@ -15,11 +15,7 @@ def interpolant(t):
 
 @functools.partial(jax.jit, static_argnums=(1, 2, 3, 4))
 def generate_perlin_noise_2d(
-    angles: jnp.ndarray,
-    shape: Tuple[int, int],
-    res: Tuple[int, int],
-    nb_noise: int = 1,
-    interpolant=interpolant
+    angles: jnp.ndarray, shape: Tuple[int, int], res: Tuple[int, int], nb_noise: int = 1, interpolant=interpolant
 ) -> jnp.ndarray:
     """Generate a 2D numpy array of perlin noise.
 
@@ -43,19 +39,19 @@ def generate_perlin_noise_2d(
 
     # Gradients
     gradients = jnp.stack([jnp.cos(angles), jnp.sin(angles)], axis=-1)  # [nb_noise, H_res, W_res, 2]
-    gradients = jnp.pad(gradients, [(0, 0), (0, 1), (0, 1), (0, 0)], mode='wrap')  # [nb_noise, H_res + 1, W_res + 1, 2]
+    gradients = jnp.pad(gradients, [(0, 0), (0, 1), (0, 1), (0, 0)], mode="wrap")  # [nb_noise, H_res + 1, W_res + 1, 2]
     d = (shape[0] // res[0], shape[1] // res[1])
     gradients = gradients.repeat(d[0], 1).repeat(d[1], 2)  # [nb_noise, (H_res + 1) * d, (W_res + 1) * d, 2]
 
     diff = [gradients.shape[1] - shape[0], gradients.shape[2] - shape[1]]
-    g00 = gradients[:, :-diff[0], :-diff[1]]  # [nb_noise, shape, 2]
-    g10 = gradients[:, diff[0]:, :-diff[1]]  # [nb_noise, shape, 2]
-    g01 = gradients[:, :-diff[0], diff[1]:]  # [nb_noise, shape, 2]
-    g11 = gradients[:, diff[0]:, diff[1]:]  # [nb_noise, shape, 2]
+    g00 = gradients[:, : -diff[0], : -diff[1]]  # [nb_noise, shape, 2]
+    g10 = gradients[:, diff[0] :, : -diff[1]]  # [nb_noise, shape, 2]
+    g01 = gradients[:, : -diff[0], diff[1] :]  # [nb_noise, shape, 2]
+    g11 = gradients[:, diff[0] :, diff[1] :]  # [nb_noise, shape, 2]
 
     # Ramps
     delta = (res[0] / shape[0], res[1] / shape[1])
-    grid = jnp.mgrid[0:res[0]:delta[0], 0:res[1]:delta[1]].transpose(1, 2, 0) % 1  # type: ignore
+    grid = jnp.mgrid[0 : res[0] : delta[0], 0 : res[1] : delta[1]].transpose(1, 2, 0) % 1  # type: ignore
     grid = grid[jnp.newaxis, ...]  # [1, shape, 2]
     grid = grid.repeat(nb_noise, 0)  # [nb_noise, shape, 2]
     n00 = jnp.sum(jnp.stack([grid[:, :, :, 0], grid[:, :, :, 1]], axis=-1) * g00, 3)  # [nb_noise, shape]

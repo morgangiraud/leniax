@@ -1,5 +1,4 @@
-"""Leniax colormaps
-"""
+"""Leniax colormaps"""
 
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ from hilbertcurve.hilbertcurve import HilbertCurve
 # This might be cool? https://bottosson.github.io/misc/colorpicker/#ce7d96
 
 
-class PerceptualGradientColormap():
+class PerceptualGradientColormap:
     """Perceptual gradient colormap
 
     Attributes:
@@ -59,11 +58,13 @@ class PerceptualGradientColormap():
         Returns:
             A JSON string representing the colormap
         """
-        return json.dumps({
-            'name': self.name,
-            'hex_bg_color': self.hex_bg_color,
-            'hex_colors': self.hex_colors,
-        })
+        return json.dumps(
+            {
+                "name": self.name,
+                "hex_bg_color": self.hex_bg_color,
+                "hex_colors": self.hex_colors,
+            }
+        )
 
     @staticmethod
     def load(self, json_string: str) -> PerceptualGradientColormap:
@@ -77,14 +78,14 @@ class PerceptualGradientColormap():
         """
         raw_obj = json.loads(json_string)
 
-        return PerceptualGradientColormap(raw_obj['name'], raw_obj['hex_bg_color'], raw_obj['hex_colors'])
+        return PerceptualGradientColormap(raw_obj["name"], raw_obj["hex_bg_color"], raw_obj["hex_colors"])
 
     def print_uint8_rgb_colors(self):
         """Print the list of colors contained in the colormap"""
         logging.info(np.array(np.array(self.cmap.colors) * 255, dtype=np.int32)[:, :3].tolist())
 
 
-class Hilbert2d3dColormap():
+class Hilbert2d3dColormap:
     """Colormap using Hilbert curves
 
     This Colormap use Hilbert curves to map a 2 channel image to a 3 channel one.
@@ -137,7 +138,7 @@ class Hilbert2d3dColormap():
     def _populate(self):
         H = W = 2**self.nb_pixels_power2
         nb_pixels = H * W
-        pixel_colors_step_size = (2**(self.nb_colors_power2 - self.nb_pixels_power2))**2
+        pixel_colors_step_size = (2 ** (self.nb_colors_power2 - self.nb_pixels_power2)) ** 2
         hilbert2d = HilbertCurve(self.nb_pixels_power2, n=2)
         hilbert3d = HilbertCurve(self.nb_colors_power2, n=3)
 
@@ -176,7 +177,7 @@ class Hilbert2d3dColormap():
         return data.reshape(list(ori_shape[:-1]) + [1, 4])
 
 
-class ExtendedColormap():
+class ExtendedColormap:
     """Extended colormap
 
     This colormaps simply extends less than 3 channels data into 4 channels RGBA data
@@ -260,30 +261,30 @@ def all_channels2(func: Callable) -> Callable:
 
 @all_channels
 def to_sRGB_f(x: float) -> float:
-    ''' Returns a sRGB value in the range [0,1]
-        for linear input in [0,1].
-    '''
-    return 12.92 * x if x <= 0.0031308 else (1.055 * (x**(1 / 2.4))) - 0.055
+    """Returns a sRGB value in the range [0,1]
+    for linear input in [0,1].
+    """
+    return 12.92 * x if x <= 0.0031308 else (1.055 * (x ** (1 / 2.4))) - 0.055
 
 
 @all_channels
 def to_sRGB(x: float) -> int:
-    ''' Returns a sRGB value in the range [0,255]
-        for linear input in [0,1]
-    '''
+    """Returns a sRGB value in the range [0,255]
+    for linear input in [0,1]
+    """
     return int(255.9999 * to_sRGB_f(x))
 
 
 @all_channels
 def from_sRGB(x: int) -> float:
-    ''' Returns a linear value in the range [0,1]
-        for sRGB input in [0,255].
-    '''
+    """Returns a linear value in the range [0,1]
+    for sRGB input in [0,255].
+    """
     x_f = x / 255.0
     if x_f <= 0.04045:
         y = x_f / 12.92
     else:
-        y = ((x_f + 0.055) / 1.055)**2.4
+        y = ((x_f + 0.055) / 1.055) ** 2.4
     return y
 
 
@@ -293,15 +294,15 @@ def lerp(color1: float, color2: float, frac: float) -> float:
 
 
 def perceptual_steps(color1: List[int], color2: List[int], steps: int) -> List[List[int]]:
-    gamma = .43
+    gamma = 0.43
     color1_lin = from_sRGB(color1)
-    bright1 = sum(color1_lin)**gamma
+    bright1 = sum(color1_lin) ** gamma
     color2_lin = from_sRGB(color2)
-    bright2 = sum(color2_lin)**gamma
+    bright2 = sum(color2_lin) ** gamma
 
     colors = []
     for step in range(steps):
-        intensity = lerp(bright1, bright2, step / steps)**(1 / gamma)
+        intensity = lerp(bright1, bright2, step / steps) ** (1 / gamma)
         color = lerp(color1_lin, color2_lin, step / steps)
         if sum(color) != 0:
             color = [c * intensity / sum(color) for c in color]
@@ -317,12 +318,15 @@ def calculate_luminance(color_code: int) -> float:
     if index < 0.03928:
         return index / 12.92
     else:
-        return ((index + 0.055) / 1.055)**2.4
+        return ((index + 0.055) / 1.055) ** 2.4
 
 
 def calculate_relative_luminance(rgb: List[int]) -> float:
-    return 0.2126 * calculate_luminance(rgb[0]) + 0.7152 * calculate_luminance(rgb[1]
-                                                                               ) + 0.0722 * calculate_luminance(rgb[2])
+    return (
+        0.2126 * calculate_luminance(rgb[0])
+        + 0.7152 * calculate_luminance(rgb[1])
+        + 0.0722 * calculate_luminance(rgb[2])
+    )
 
 
 def check_ratio(rgb1: List[int], rgb2: List[int]) -> int:
@@ -343,8 +347,8 @@ def check_ratio(rgb1: List[int], rgb2: List[int]) -> int:
 
 
 def hex_to_rgba_uint8(hex: str) -> List[int]:
-    hex = hex.replace('#', '')
-    return [int(hex[i:i + 2], 16) for i in (0, 2, 4)] + [255]
+    hex = hex.replace("#", "")
+    return [int(hex[i : i + 2], 16) for i in (0, 2, 4)] + [255]
 
 
 def hex_to_palette_rgba(hex_bg_color: str, hex_colors: List[str]) -> np.ndarray:
@@ -357,119 +361,119 @@ def hex_to_palette_rgba(hex_bg_color: str, hex_colors: List[str]) -> np.ndarray:
     fg_palette_rgba_uint8 = [rgb + [255] for rgb in palette_rgb_uint8]
 
     # Transparent background
-    if hex_bg_color == '':
+    if hex_bg_color == "":
         bg_rgba_uint8 = [0, 0, 0, 0]
     else:
         bg_rgba_uint8 = hex_to_rgba_uint8(hex_bg_color)
 
-    bg_rgba = np.array([bg_rgba_uint8]) / 255.
-    fg_palette_rgba = np.array(fg_palette_rgba_uint8) / 255.
+    bg_rgba = np.array([bg_rgba_uint8]) / 255.0
+    fg_palette_rgba = np.array(fg_palette_rgba_uint8) / 255.0
     palette_rgba = np.vstack([bg_rgba, fg_palette_rgba])
 
     return palette_rgba
 
 
 colormaps: Dict[str, Dict] = {
-    'alizarin': {
-        'name': 'alizarin',
-        'hex_bg_color': "#d6c3c9",
-        'hex_colors': ['f9c784', 'e7e7e7', '485696', '19180a', '3f220f', '772014', 'af4319', 'e71d36'],
-        'type': 'perceptual',
+    "alizarin": {
+        "name": "alizarin",
+        "hex_bg_color": "#d6c3c9",
+        "hex_colors": ["f9c784", "e7e7e7", "485696", "19180a", "3f220f", "772014", "af4319", "e71d36"],
+        "type": "perceptual",
     },
-    'black-white': {
-        'name': 'black-white',
-        'hex_bg_color': '#000000',
-        'hex_colors': ['ffffff', 'd9dbe1', 'b6b9c1', '9497a1', '737780', '555860', '393b41', '1f2123'][::-1],
-        'type': 'perceptual',
+    "black-white": {
+        "name": "black-white",
+        "hex_bg_color": "#000000",
+        "hex_colors": ["ffffff", "d9dbe1", "b6b9c1", "9497a1", "737780", "555860", "393b41", "1f2123"][::-1],
+        "type": "perceptual",
     },
-    'carmine-blue': {
-        'name': 'carmine-blue',
-        'hex_bg_color': '#006eb8',
-        'hex_colors': ['#006eb8', '#fff200', '#cc1236'],
-        'type': 'perceptual',
+    "carmine-blue": {
+        "name": "carmine-blue",
+        "hex_bg_color": "#006eb8",
+        "hex_colors": ["#006eb8", "#fff200", "#cc1236"],
+        "type": "perceptual",
     },
-    'cinnamon': {
-        'name': 'cinnamon',
-        'hex_bg_color': '#a7d4e4',
-        'hex_colors': ['#a7d4e4', '#71502f', '#fdc57e'],
-        'type': 'perceptual',
+    "cinnamon": {
+        "name": "cinnamon",
+        "hex_bg_color": "#a7d4e4",
+        "hex_colors": ["#a7d4e4", "#71502f", "#fdc57e"],
+        "type": "perceptual",
     },
-    'city': {
-        'name': 'city',
-        'hex_bg_color': '#F93943',
-        'hex_colors': ['ffa600', 'fff6e6', 'ffca66', '004b63', 'e6f9ff', '66daff', '3a0099', '23005c'][::-1],
-        'type': 'perceptual',
+    "city": {
+        "name": "city",
+        "hex_bg_color": "#F93943",
+        "hex_colors": ["ffa600", "fff6e6", "ffca66", "004b63", "e6f9ff", "66daff", "3a0099", "23005c"][::-1],
+        "type": "perceptual",
     },
-    'golden': {
-        'name': 'golden',
-        'hex_bg_color': '#b6bfc1',
-        'hex_colors': ['#b6bfc1', '#253122', '#f3a257'],
-        'type': 'perceptual',
+    "golden": {
+        "name": "golden",
+        "hex_bg_color": "#b6bfc1",
+        "hex_colors": ["#b6bfc1", "#253122", "#f3a257"],
+        "type": "perceptual",
     },
-    'laurel': {
-        'name': 'laurel',
-        'hex_bg_color': '#381d2a',
-        'hex_colors': ['ffbfd7', 'ffe6ef', 'ff80b0', '71bf60', 'eaffe6', '96ff80', 'bffbff', '60b9bf'][::-1],
-        'type': 'perceptual',
+    "laurel": {
+        "name": "laurel",
+        "hex_bg_color": "#381d2a",
+        "hex_colors": ["ffbfd7", "ffe6ef", "ff80b0", "71bf60", "eaffe6", "96ff80", "bffbff", "60b9bf"][::-1],
+        "type": "perceptual",
     },
-    'msdos': {
-        'name': 'msdos',
-        'hex_bg_color': '#0c0786',
-        'hex_colors': ['#0c0786', '#7500a8', '#c03b80', '#f79241', '#fcfea4'],
-        'type': 'perceptual',
+    "msdos": {
+        "name": "msdos",
+        "hex_bg_color": "#0c0786",
+        "hex_colors": ["#0c0786", "#7500a8", "#c03b80", "#f79241", "#fcfea4"],
+        "type": "perceptual",
     },
-    'pink-beach': {
-        'name': 'pink-beach',
-        'hex_bg_color': '#f4777f',
-        'hex_colors': ['00429d', '4771b2', '73a2c6', 'a5d5d8', 'ffffe0', 'ffbcaf', 'cf3759', '93003a'][::-1],
-        'type': 'perceptual',
+    "pink-beach": {
+        "name": "pink-beach",
+        "hex_bg_color": "#f4777f",
+        "hex_colors": ["00429d", "4771b2", "73a2c6", "a5d5d8", "ffffe0", "ffbcaf", "cf3759", "93003a"][::-1],
+        "type": "perceptual",
     },
-    'rainbow': {
-        'name': 'rainbow',
-        'hex_bg_color': '#000000',
-        'hex_colors': ['#FF0000', '#FF7F00', '#FFFF00', '#00FF00', '#0000FF', '#2E2B5F', '#8B00FF'],
-        'type': 'perceptual',
+    "rainbow": {
+        "name": "rainbow",
+        "hex_bg_color": "#000000",
+        "hex_colors": ["#FF0000", "#FF7F00", "#FFFF00", "#00FF00", "#0000FF", "#2E2B5F", "#8B00FF"],
+        "type": "perceptual",
     },
-    'rainbow_transparent': {
-        'name': 'rainbow_transparent#',
-        'hex_bg_color': '#000000',
-        'hex_colors': ['#FF0000', '#FF7F00', '#FFFF00', '#00FF00', '#0000FF', '#2E2B5F', '#8B00FF'],
-        'type': 'perceptual',
+    "rainbow_transparent": {
+        "name": "rainbow_transparent#",
+        "hex_bg_color": "#000000",
+        "hex_colors": ["#FF0000", "#FF7F00", "#FFFF00", "#00FF00", "#0000FF", "#2E2B5F", "#8B00FF"],
+        "type": "perceptual",
     },
-    'river-Leaf': {
-        'name': 'river-Leaf',
-        'hex_bg_color': "#80ab82",
-        'hex_colors': ['4c5b5c', "ff715b", "f9cb40", "bced09", "2f52e0", "99f7ab", "c5d6d8", "7dcd85"][::-1],
-        'type': 'perceptual',
+    "river-Leaf": {
+        "name": "river-Leaf",
+        "hex_bg_color": "#80ab82",
+        "hex_colors": ["4c5b5c", "ff715b", "f9cb40", "bced09", "2f52e0", "99f7ab", "c5d6d8", "7dcd85"][::-1],
+        "type": "perceptual",
     },
-    'salvia': {
-        'name': 'salvia',
-        'hex_bg_color': '#b6bfc1',
-        'hex_colors': ['#b6bfc1', '#051230', '#97acc8'],
-        'type': 'perceptual',
+    "salvia": {
+        "name": "salvia",
+        "hex_bg_color": "#b6bfc1",
+        "hex_colors": ["#b6bfc1", "#051230", "#97acc8"],
+        "type": "perceptual",
     },
-    'summer': {
-        'name': 'summer',
-        'hex_bg_color': '#ffe000',
-        'hex_colors': ['003dc7', '002577', 'e6edff', '6695ff', 'ff9400', '995900', 'fff4e6', 'ffbf66'][::-1],
-        'type': 'perceptual',
+    "summer": {
+        "name": "summer",
+        "hex_bg_color": "#ffe000",
+        "hex_colors": ["003dc7", "002577", "e6edff", "6695ff", "ff9400", "995900", "fff4e6", "ffbf66"][::-1],
+        "type": "perceptual",
     },
-    'white-black': {
-        'name': 'white-black',
-        'hex_bg_color': '#ffffff',
-        'hex_colors': ['#ffffff', '#000000'],
-        'type': 'perceptual',
+    "white-black": {
+        "name": "white-black",
+        "hex_bg_color": "#ffffff",
+        "hex_colors": ["#ffffff", "#000000"],
+        "type": "perceptual",
     },
-    'extended': {
-        'name': 'extended',
-        'transparent_bg': False,
-        'type': 'extended',
+    "extended": {
+        "name": "extended",
+        "transparent_bg": False,
+        "type": "extended",
     },
-    'extended_transparent': {
-        'name': 'extended',
-        'transparent_bg': True,
-        'type': 'extended',
-    }
+    "extended_transparent": {
+        "name": "extended",
+        "transparent_bg": True,
+        "type": "extended",
+    },
 }
 
 
@@ -477,12 +481,12 @@ def get(name: str) -> PerceptualGradientColormap:
     assert name in colormaps, f"Colormap {name} does not exist"
 
     colormap_template = copy.deepcopy(colormaps[name])
-    ctype = colormap_template['type']
-    del colormap_template['type']
+    ctype = colormap_template["type"]
+    del colormap_template["type"]
 
-    if ctype == 'extended':
+    if ctype == "extended":
         return ExtendedColormap(**colormap_template)  # type: ignore
-    elif ctype == 'perceptual':
+    elif ctype == "perceptual":
         return PerceptualGradientColormap(**colormap_template)  # type: ignore
     else:
         raise ValueError(f"Colormap type {ctype} unknown")

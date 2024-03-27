@@ -16,7 +16,7 @@ import numpy as np
 from ribs.archives import ArchiveBase
 from ribs.archives import GridArchive, CVTArchive
 from ribs.visualize import grid_archive_heatmap, cvt_archive_heatmap, parallel_axes_plot
-from ribs.optimizers import Optimizer
+from ribs.schedulers import Scheduler
 
 from . import utils as leniax_utils
 from . import loader as leniax_loader
@@ -30,28 +30,29 @@ from .statistics import build_compute_stats_fn
 QDMetrics = Dict[str, Dict[str, list]]
 
 
-def build_eval_lenia_config_mem_optimized_fn(qd_config: Dict, fitness_coef: float = 1., fft: bool = True) -> Callable:
+def build_eval_lenia_config_mem_optimized_fn(qd_config: Dict, fitness_coef: float = 1.0, fft: bool = True) -> Callable:
     """Construct the evaluation function for the mem_optimized runner function
 
     Args:
         qd_config: QD configuration
-        fitness_coef: Multiply all returned fitness by this coefficient before ranking (mainly used to negate raw fitness values)
+        fitness_coef: Multiply all returned fitness by this coefficient before ranking
+            (mainly used to negate raw fitness values)
         fft: Set to ``True`` to use FFT optimization
 
     Returns:
         The evaluation function.
     """
-    max_run_iter = qd_config['run_params']['max_run_iter']
-    world_params = qd_config['world_params']
-    R = world_params['R']
+    max_run_iter = qd_config["run_params"]["max_run_iter"]
+    world_params = qd_config["world_params"]
+    R = world_params["R"]
 
-    render_params = qd_config['render_params']
-    get_state_fn_slug = world_params['get_state_fn_slug'] if 'get_state_fn_slug' in world_params else 'v1'
-    weighted_average = world_params['weighted_average'] if 'weighted_average' in world_params else True
-    kernels_params = qd_config['kernels_params']
+    render_params = qd_config["render_params"]
+    get_state_fn_slug = world_params["get_state_fn_slug"] if "get_state_fn_slug" in world_params else "v1"
+    weighted_average = world_params["weighted_average"] if "weighted_average" in world_params else True
+    kernels_params = qd_config["kernels_params"]
 
     K, mapping = leniax_kernels.get_kernels_and_mapping(
-        kernels_params, render_params['world_size'], world_params['nb_channels'], world_params['R'], fft
+        kernels_params, render_params["world_size"], world_params["nb_channels"], world_params["R"], fft
     )
     update_fn = leniax_helpers.build_update_fn(K.shape, mapping, get_state_fn_slug, weighted_average, fft)
     compute_stats_fn = build_compute_stats_fn(world_params, render_params)
@@ -68,7 +69,7 @@ def build_eval_lenia_config_mem_optimized_fn(qd_config: Dict, fitness_coef: floa
             update_fn,
             compute_stats_fn,
         )
-        stats['N'].block_until_ready()
+        stats["N"].block_until_ready()
 
         results = update_individuals(leniax_sols, stats, fitness_coef)
 
@@ -78,10 +79,8 @@ def build_eval_lenia_config_mem_optimized_fn(qd_config: Dict, fitness_coef: floa
 
 
 def get_dynamic_args(
-    qd_config: Dict,
-    leniax_sols: List[LeniaIndividual],
-    fft: bool = True
-) -> Tuple[jax.random.KeyArray, Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]]:
+    qd_config: Dict, leniax_sols: List[LeniaIndividual], fft: bool = True
+) -> Tuple[jax.typing.ArrayLike, Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]]:
     """Prepare dynamic arguments to be used in parrallel simulations
 
     Args:
@@ -93,17 +92,17 @@ def get_dynamic_args(
         A 2-tuple representing a JAX PRNG key and a 5-tuple of the batch of simulation parameters of shape
         ``[N_sols, N_init, nb_channels, world_dims...]``
     """
-    world_params = qd_config['world_params']
-    nb_channels = world_params['nb_channels']
-    R = world_params['R']
+    world_params = qd_config["world_params"]
+    nb_channels = world_params["nb_channels"]
+    R = world_params["R"]
 
-    render_params = qd_config['render_params']
-    world_size = render_params['world_size']
+    render_params = qd_config["render_params"]
+    world_size = render_params["world_size"]
 
-    run_params = qd_config['run_params']
-    nb_init_search = run_params['nb_init_search']
+    run_params = qd_config["run_params"]
+    nb_init_search = run_params["nb_init_search"]
 
-    init_slug = qd_config['algo']['init_slug']
+    init_slug = qd_config["algo"]["init_slug"]
 
     all_cells0 = []
     all_Ks = []
@@ -112,7 +111,7 @@ def get_dynamic_args(
     all_Ts = []
     for ind in leniax_sols:
         config = ind.get_config()
-        kernels_params = config['kernels_params']
+        kernels_params = config["kernels_params"]
 
         K, mapping = leniax_kernels.get_kernels_and_mapping(kernels_params, world_size, nb_channels, R, fft)
         gf_params = mapping.get_gf_params()
@@ -120,7 +119,7 @@ def get_dynamic_args(
 
         nb_init = nb_channels * nb_init_search
         rng_key, noises = leniax_init.register[init_slug](
-            ind.rng_key, nb_init, world_size, R, kernels_params[0]['gf_params']
+            ind.rng_key, nb_init, world_size, R, kernels_params[0]["gf_params"]
         )
         cells0 = noises.reshape([nb_init_search, nb_channels] + world_size)
 
@@ -128,7 +127,7 @@ def get_dynamic_args(
         all_Ks.append(K)
         all_gf_params.append(gf_params)
         all_kernels_weight_per_channel.append(kernels_weight_per_channel)
-        all_Ts.append(config['world_params']['T'])
+        all_Ts.append(config["world_params"]["T"])
 
     all_cells0_jnp = jnp.stack(all_cells0)  # add a dimension
     all_Ks_jnp = jnp.stack(all_Ks)
@@ -150,7 +149,7 @@ def get_dynamic_args(
 def update_individuals(
     inds: List[LeniaIndividual],
     stats: Dict[str, jnp.ndarray],
-    fitness_coef=1.,
+    fitness_coef=1.0,
 ) -> List[LeniaIndividual]:
     """Update Lenia individuals
 
@@ -160,12 +159,13 @@ def update_individuals(
     Args:
         inds: Evaluated Lenia individuals
         stats: ``Dict[str, [N_sols, nb_iter, N_init]]``
-        fitness_coef: Multiply all returned fitness by this coefficient before ranking (mainly used to negate raw fitness values)
+        fitness_coef: Multiply all returned fitness by this coefficient before ranking
+            (mainly used to negate raw fitness values)
 
     Returns:
         Lpdate Lenia individuals
     """
-    Ns = stats['N']
+    Ns = stats["N"]
     all_best_init_idx = jnp.argmax(Ns, axis=1)
     all_max_N = jnp.max(Ns, axis=1)
     all_fitness = fitness_coef * all_max_N
@@ -176,26 +176,26 @@ def update_individuals(
         ind.fitness = all_fitness[i]
 
         tmp_config = ind.get_config()
-        tmp_config['behaviours'] = {}
-        if 'phenotype' in ind.qd_config:
+        tmp_config["behaviours"] = {}
+        if "phenotype" in ind.qd_config:
             ns = max(int(ind.fitness), 128)
             for k in stats.keys():
-                if k == 'N':
+                if k == "N":
                     continue
-                tmp_config['behaviours'][k] = stats[k][i, ns - 128:ns, all_best_init_idx[i]].mean()
-            ind.features = [leniax_utils.get_param(tmp_config, key_string) for key_string in ind.qd_config['phenotype']]
+                tmp_config["behaviours"][k] = stats[k][i, ns - 128 : ns, all_best_init_idx[i]].mean()
+            ind.features = [leniax_utils.get_param(tmp_config, key_string) for key_string in ind.qd_config["phenotype"]]
 
     return inds
 
 
 def run_qd_search(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.typing.ArrayLike,
     qd_config: Dict,
-    optimizer: Optimizer,
+    scheduler: Scheduler,
     fitness_domain: Tuple[int, int],
     eval_fn: Callable,
     log_freq: int = 1,
-    n_workers: int = -1
+    n_workers: int = -1,
 ) -> QDMetrics:
     """Run a Quality-diveristy search
 
@@ -207,7 +207,7 @@ def run_qd_search(
     Args:
         rng_key: jax PRNGKey
         qd_config: QD configuration
-        optimizer: pyribs Optimizer
+        scheduler: pyribs Scheduler
         fitness_domain: a 2-tuple of ints representing the fitness bounds
         eval_fn: The evaluation function
         log_freq: Logging frequency
@@ -218,9 +218,9 @@ def run_qd_search(
     """
     DEBUG = False
     if DEBUG is True:
-        logging.info('!!!! DEBUGGING MODE !!!!')
+        logging.info("!!!! DEBUGGING MODE !!!!")
         if n_workers >= 0:
-            logging.info('!!!! n_workers set to 0 !!!!')
+            logging.info("!!!! n_workers set to 0 !!!!")
             n_workers == 0
 
     metrics: QDMetrics = {
@@ -245,12 +245,12 @@ def run_qd_search(
         f"{'iter':>6}{'coverage':>30}{'mean':>20}{'std':>20}{'min':>16}{'max':>16}{'QD Score':>20}{'Duration':>20}"
     )
 
-    nb_total_bins = optimizer.archive._bins
-    nb_iter = qd_config['algo']['budget'] // (qd_config['algo']['batch_size'] * len(optimizer._emitters))
+    nb_total_cells = scheduler.archive._cells
+    nb_iter = qd_config["algo"]["budget"] // (qd_config["algo"]["batch_size"] * len(scheduler._emitters))
     for itr in range(1, nb_iter + 1):
         t0 = time.time()
-        # Request models from the optimizer.
-        sols = optimizer.ask()
+        # Request models from the scheduler.
+        sols = scheduler.ask()
         rng_key, *subkeys = jax.random.split(rng_key, 1 + len(sols))
         leniax_sols = [LeniaIndividual(qd_config, subkey, params) for subkey, params in zip(subkeys, sols)]
 
@@ -265,20 +265,20 @@ def run_qd_search(
             with get_context("spawn").Pool(processes=n_workers) as pool:
                 results = pool.map(eval_fn, leniax_sols)
 
-        # Send the results back to the optimizer.
+        # Send the results back to the scheduler.
         fits, bcs, metadata = [], [], []
         for _, ind in enumerate(results):
             fits.append(ind.fitness)
             bcs.append(ind.features)
             metadata.append(ind.get_config())
-        optimizer.tell(fits, bcs, metadata)
+        # scheduler.tell(fits, bcs, **metadata) # TODO: check the impact of removing metadata
+        scheduler.tell(fits, bcs)
 
         # Log statistics
         if itr % log_freq == 0 or itr == nb_iter:
-            df = optimizer.archive.as_pandas(include_solutions=False)
+            df = scheduler.archive.data(["objective"], return_type="pandas")
             metrics["QD Score"]["x"].append(itr)
-            qd_score = (df['objective'] - fitness_domain[0]).sum() / (fitness_domain[1] - fitness_domain[0])
-            qd_score /= nb_total_bins
+            qd_score = scheduler.archive.stats.qd_score
             metrics["QD Score"]["y"].append(qd_score)
 
             metrics["Max Score"]["x"].append(itr)
@@ -291,18 +291,18 @@ def run_qd_search(
             metrics["Archive Size"]["x"].append(itr)
             metrics["Archive Size"]["y"].append(len(df))
             metrics["Archive Coverage"]["x"].append(itr)
-            coverage = len(df) / nb_total_bins * 100
+            coverage = scheduler.archive.stats.coverage
             metrics["Archive Coverage"]["y"].append(coverage)
 
-            save_all(itr, optimizer, fitness_domain, sols, fits, bcs)
+            save_all(itr, scheduler, fitness_domain, sols, fits, bcs)
 
             nb_best = 0
-            for idx in optimizer.archive._occupied_indices:
-                if optimizer.archive._objective_values[idx] >= fitness_domain[1]:
+            for elite in scheduler.archive:
+                if elite["objective"] >= fitness_domain[1]:
                     nb_best += 1
             nb_best_str = f"({nb_best}) - "
             logging.info(
-                f"{itr:>4}/{nb_iter:<4} {nb_best_str + str(len(df)):>22}/{nb_total_bins:<6}{mean_score:>20.4f}"
+                f"{itr:>4}/{nb_iter:<4} {nb_best_str + str(len(df)):>22}/{nb_total_cells:<6}{mean_score:>20.4f}"
                 f"{std_score:>20.4f}{min_score:>16.4f}{max_score:>16.4f}{qd_score:>16.4f}"
                 f"{time.time() - t0:>20.4f}"
             )
@@ -332,12 +332,12 @@ def load_qd_grid_and_config(grid_fullpath: str) -> Tuple[ArchiveBase, Dict]:
                 # backward compatibility
                 qd_config = grid.base_config
         else:
-            if 'container' in data:
-                grid = data['container']
-            elif 'algorithms' in data:
-                grid = data['algorithms'][0].container
+            if "container" in data:
+                grid = data["container"]
+            elif "algorithms" in data:
+                grid = data["algorithms"][0].container
             else:
-                raise ValueError('Unknown data')
+                raise ValueError("Unknown data")
             qd_config = grid[0].qd_config
 
     return grid, qd_config
@@ -351,7 +351,7 @@ def render_best(grid: ArchiveBase, fitness_threshold: float):
         fitness_threshold: Threshold definie what is among the best fitness values
     """
     qd_config = grid.qd_config
-    seed = qd_config['run_params']['seed']
+    seed = qd_config["run_params"]["seed"]
     rng_key = leniax_utils.seed_everything(seed)
 
     real_bests = []
@@ -385,32 +385,35 @@ def render_found_lenia(enum_lenia: Tuple[int, LeniaIndividual]):
     padded_id = str(id_lenia).zfill(4)
     config = lenia.get_config()
 
-    if 'init_rng_key' in config['algo']:
-        init_slug = config['algo']['init_slug']
-        init_rng_key = jnp.array(config['algo']['init_rng_key'], dtype=jnp.uint32)
+    if "init_rng_key" in config["algo"]:
+        init_slug = config["algo"]["init_slug"]
+        init_rng_key = jnp.array(config["algo"]["init_rng_key"], dtype=jnp.uint32)
         rng_key, noises = leniax_init.register[init_slug](
             init_rng_key,
-            config['run_params']['nb_init_search'] * config['world_params']['nb_channels'],
-            config['render_params']['world_size'],
-            config['world_params']['R'],
-            config['kernels_params'][0]['gf_params']
+            config["run_params"]["nb_init_search"] * config["world_params"]["nb_channels"],
+            config["render_params"]["world_size"],
+            config["world_params"]["R"],
+            config["kernels_params"][0]["gf_params"],
         )
-        init_noises_shape = [config['run_params']['nb_init_search'], config['world_params']['nb_channels']
-                             ] + config['render_params']['world_size']
+        init_noises_shape = [config["run_params"]["nb_init_search"], config["world_params"]["nb_channels"]] + config[
+            "render_params"
+        ]["world_size"]
         init_noises = noises.reshape(init_noises_shape)
 
-        for idx in config['algo']['best_init_idxs']:
+        for idx in config["algo"]["best_init_idxs"]:
             save_dir = os.path.join(os.getcwd(), f"c-{padded_id}", str(idx).zfill(2))
             if os.path.isdir(save_dir):
                 logging.info(f"Folder for id: {padded_id}, alreaady exist. Passing")
                 # If the lenia folder already exists at that path, we consider the work alreayd done
                 continue
             leniax_utils.check_dir(save_dir)
-            config['run_params']['init_cells'] = init_noises[idx]
+            config["run_params"]["init_cells"] = init_noises[idx]
 
             start_time = time.time()
             rng_key, subkey = jax.random.split(rng_key)
-            all_cells, _, _, stats_dict = leniax_helpers.init_and_run(subkey, config, use_init_cells=True, with_jit=True, fft=True, stat_trunc=True)
+            all_cells, _, _, stats_dict = leniax_helpers.init_and_run(
+                subkey, config, use_init_cells=True, with_jit=True, fft=True, stat_trunc=True
+            )
             all_cells = all_cells[:, 0]
             total_time = time.time() - start_time
 
@@ -418,13 +421,13 @@ def render_found_lenia(enum_lenia: Tuple[int, LeniaIndividual]):
             logging.info(
                 f"[{padded_id}] - {nb_iter_done} frames made in {total_time} seconds: {nb_iter_done / total_time} fps"
             )
-            config['run_params']['init_cells'] = leniax_loader.compress_array(all_cells[0])
-            config['run_params']['cells'] = leniax_loader.compress_array(leniax_utils.center_and_crop(all_cells[-1]))
+            config["run_params"]["init_cells"] = leniax_loader.compress_array(all_cells[0])
+            config["run_params"]["cells"] = leniax_loader.compress_array(leniax_utils.center_and_crop(all_cells[-1]))
             leniax_utils.save_config(save_dir, config)
 
             leniax_helpers.dump_assets(save_dir, config, all_cells, stats_dict)
     else:
-        raise NotImplementedError('You should use v1 version of the library to render QD results of that version')
+        raise NotImplementedError("You should use v1 version of the library to render QD results of that version")
 
 
 ###
@@ -450,11 +453,11 @@ def save_ccdf(archive: ArchiveBase, fullpath: str):
     """
     fig, ax = plt.subplots(figsize=(8, 6))
     ax.hist(
-        archive.as_pandas(include_solutions=False)["objective"],
+        archive.data(["objective"], return_type="pandas"),
         50,  # Number of bins.
         histtype="step",
         density=False,
-        cumulative=False
+        cumulative=False,
     )  # CCDF rather than CDF.
     ax.set_xlabel("Objective Value")
     ax.set_ylabel("Num. Entries")
@@ -480,7 +483,7 @@ def save_metrics(metrics: QDMetrics, save_dir: str):
         plt.close(fig)
 
     # JSON file.
-    with open(os.path.join(save_dir, 'metrics.json'), "w") as file:
+    with open(os.path.join(save_dir, "metrics.json"), "w") as file:
         json.dump(metrics, file, indent=2)
 
 
@@ -494,7 +497,7 @@ def save_heatmap(archive: ArchiveBase, fitness_domain: Tuple, fullpath: str):
     """
     if isinstance(archive, GridArchive):
         fig, ax = plt.subplots(figsize=(8, 6))
-        grid_archive_heatmap(archive, square=False, vmin=fitness_domain[0], vmax=fitness_domain[1], ax=ax)
+        grid_archive_heatmap(archive, vmin=fitness_domain[0], vmax=fitness_domain[1], ax=ax)
     elif isinstance(archive, CVTArchive):
         fig, ax = plt.subplots(figsize=(8, 6))
         cvt_archive_heatmap(archive, vmin=fitness_domain[0], vmax=fitness_domain[1], ax=ax)
@@ -560,12 +563,12 @@ def save_emitter_samples(
     plt.close(fig)
 
 
-def save_all(current_iter: int, optimizer, fitness_domain: Tuple, sols: List, fits: List, bcs: List):
+def save_all(current_iter: int, scheduler, fitness_domain: Tuple, sols: List, fits: List, bcs: List):
     """Helper function to all kind of vizualisation for a QD iteration.
 
     Args:
         current_iter: Current QD iteration.
-        optimizer: Pyribs compatible optimizer.
+        scheduler: Pyribs compatible scheduler.
         fitness_domain: Bounds of fitness values.
         sols: Solutions parameters.
         fits: Fitness measurements.
@@ -573,26 +576,26 @@ def save_all(current_iter: int, optimizer, fitness_domain: Tuple, sols: List, fi
     """
     save_dir = os.getcwd()
     prefix_fullpath = os.path.join(save_dir, f"{str(current_iter).zfill(4)}-")
-    save_ccdf(optimizer.archive, f"{prefix_fullpath}archive_ccdf.png")
-    save_heatmap(optimizer.archive, fitness_domain, f"{prefix_fullpath}archive_heatmap.png")
+    save_ccdf(scheduler.archive, f"{prefix_fullpath}archive_ccdf.png")
+    save_heatmap(scheduler.archive, fitness_domain, f"{prefix_fullpath}archive_heatmap.png")
 
     pos = 0
-    for emitter_id, emitter in enumerate(optimizer.emitters):
+    for emitter_id, emitter in enumerate(scheduler.emitters):
         end = pos + emitter.batch_size
         save_emitter_samples(
-            optimizer.archive,
+            scheduler.archive,
             fitness_domain,
             sols[pos:end],
             fits[pos:end],
             bcs[pos:end],
             f"{prefix_fullpath}emitter_{emitter_id}.png",
-            type(emitter).__name__
+            type(emitter).__name__,
         )
         pos = end
 
     # Save Archive
-    with open(f"{prefix_fullpath}final.p", 'wb') as handle:
-        pickle.dump(optimizer.archive, handle, protocol=pickle.HIGHEST_PROTOCOL)
+    with open(f"{prefix_fullpath}final.p", "wb") as handle:
+        pickle.dump(scheduler.archive, handle, protocol=pickle.HIGHEST_PROTOCOL)
 
     if current_iter - 1 > 0:
         previous_prefix_fullpath = os.path.join(save_dir, f"{str(current_iter-1).zfill(4)}-")
@@ -604,7 +607,7 @@ def save_all(current_iter: int, optimizer, fitness_domain: Tuple, sols: List, fi
 ###
 # QD Debug
 ###
-def rastrigin(pos: jnp.ndarray, A: float = 10.):
+def rastrigin(pos: jnp.ndarray, A: float = 10.0):
     """Values are expected to be between [0, 1]"""
     assert len(pos.shape) == 3
     assert pos.shape[-1] == 2
@@ -617,8 +620,8 @@ def rastrigin(pos: jnp.ndarray, A: float = 10.):
     return 2 * A + z
 
 
-def eval_debug(ind: LeniaIndividual, fitness_coef=1.):
-    """Debugging evaluation function """
+def eval_debug(ind: LeniaIndividual, fitness_coef=1.0):
+    """Debugging evaluation function"""
     # This function is usually called in forked processes, before launching any JAX code
     # We silent it
     # Disable JAX logging https://abseil.io/docs/python/guides/logging

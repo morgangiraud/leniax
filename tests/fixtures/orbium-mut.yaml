@@ -1,6 +1,9 @@
 hydra:
   run:
     dir: tests/hydra_tmp/${now:%H-%M-%S}
+  job:
+    chdir: true
+
 algo:
   init_param: []
   init_slug: perlin

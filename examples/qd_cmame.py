@@ -62,7 +62,15 @@ def run(omegaConf: DictConfig) -> None:
     grid_shape = config["grid"]["shape"]
     assert len(grid_shape) == len(features_domain)
     if True:
-        archive = GridArchive(solution_dim=len(grid_shape), dims=grid_shape, ranges=features_domain, seed=seed)
+        archive = GridArchive(
+            solution_dim=len(grid_shape),
+            dims=grid_shape,
+            ranges=features_domain,
+            seed=seed,
+            extra_fields={
+                "metadata": ((), object),
+            },
+        )
     else:
         bins = math.prod(grid_shape)
         archive = CVTArchive(bins, features_domain, seed=seed, use_kd_tree=True)

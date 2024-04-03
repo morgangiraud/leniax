@@ -44,7 +44,15 @@ def run(omegaConf: DictConfig) -> None:
     assert len(grid_shape) == len(features_domain)
 
     bins = math.prod(grid_shape)
-    archive = CVTArchive(bins, features_domain, seed=seed, use_kd_tree=True)
+    archive = CVTArchive(
+        bins,
+        features_domain,
+        seed=seed,
+        use_kd_tree=True,
+        extra_fields={
+            "metadata": ((), object),
+        },
+    )
     archive.qd_config = config
 
     # Emitters

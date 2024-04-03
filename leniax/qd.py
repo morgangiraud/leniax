@@ -271,8 +271,7 @@ def run_qd_search(
             fits.append(ind.fitness)
             bcs.append(ind.features)
             metadata.append(ind.get_config())
-        # scheduler.tell(fits, bcs, **metadata) # TODO: check the impact of removing metadata
-        scheduler.tell(fits, bcs)
+        scheduler.tell(fits, bcs, metadata=metadata)
 
         # Log statistics
         if itr % log_freq == 0 or itr == nb_iter:
@@ -355,10 +354,10 @@ def render_best(grid: ArchiveBase, fitness_threshold: float):
     rng_key = leniax_utils.seed_everything(seed)
 
     real_bests = []
-    for idx in grid._occupied_indices:
-        if abs(grid._objective_values[idx]) >= fitness_threshold:
+    for elite in grid:
+        if abs(elite["objective"]) >= fitness_threshold:
             rng_key, subkey = jax.random.split(rng_key)
-            lenia = LeniaIndividual(grid._metadata[idx], subkey, grid._solutions[idx])
+            lenia = LeniaIndividual(elite["metadata"], subkey, elite["solution"])
             real_bests.append(lenia)
 
     logging.info(f"Found {len(real_bests)} beast!")

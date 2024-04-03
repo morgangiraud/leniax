@@ -56,10 +56,10 @@ def run() -> None:
 
         fitness_threshold = qd_config["run_params"]["max_run_iter"]
         real_bests = []
-        for idx in grid._occupied_indices:
-            if abs(grid._objective_values[idx]) >= fitness_threshold:
+        for elite in grid:
+            if abs(elite["objective"]) >= fitness_threshold:
                 rng_key, subkey = jax.random.split(rng_key)
-                lenia = LeniaIndividual(grid._metadata[idx], subkey, grid._solutions[idx])
+                lenia = LeniaIndividual(elite["metadata"], subkey, elite["solution"])
                 real_bests.append(lenia)
 
         print(f"Found {len(real_bests)} beast in {file_path}")
@@ -89,7 +89,7 @@ def run() -> None:
             ]
             behaviour_archive.add(lenia, 1024, behaviour, config)
 
-        print(len(behaviour_archive._occupied_indices))
+        print(len(behaviour_archive))
         leniax_qd.save_heatmap(behaviour_archive, fitness_domain, f"{subdir}/behaviour_archive_heatmap.png")
         with open(f"{subdir}/behaviour_final.p", "wb") as handle:
             pickle.dump(behaviour_archive, handle, protocol=pickle.HIGHEST_PROTOCOL)

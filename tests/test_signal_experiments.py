@@ -1,22 +1,55 @@
 """Checks on descriptor calibration and common-grid scoring."""
 
+from pathlib import Path
+
 import jax
 import numpy as np
 import pytest
+from hydra import compose, initialize_config_dir
 
 from leniax import qd, utils
 from leniax.map_elites import Elite, GridArchive
 from tools.score_signals import _candidate_keys, _cutoff_winners, evaluation_cell
-from tools.search_signals import BOUNDS
+
+
+def _config(suffix='', *overrides):
+    path = str(Path(__file__).resolve().parents[1] / 'conf')
+    with initialize_config_dir(config_dir=path, version_base='1.3'):
+        cfg = compose(config_name='config_qd_cmame' + suffix, overrides=list(overrides))
+        return utils.get_container(cfg, path)
+
+
+@pytest.mark.parametrize('suffix', ['', '_with_T', '_behaviours', '_3c6k', '_v2'])
+def test_discovery_defaults_keep_missing_motion_separate_from_stationary(suffix):
+    cfg = _config(suffix)
+    assert cfg['phenotype'] == ['behaviours.compactness', 'behaviours.deformation']
+    assert cfg['grid']['signal_bounds'][0] == [0., 1.05]
+    for algorithm in ('map_elites', 'cma_me'):
+        cfg['algo']['algorithm'] = algorithm
+        grid = GridArchive(cfg)
+        for raw, expected in [(-1., 0), (0., 1), (1., grid.shape[1] - 1)]:
+            cfg['behaviours'] = {'compactness': .525, 'deformation': raw}
+            assert grid.get_index(qd._archive_features(cfg)) == (grid.shape[0] // 2, expected)
+
+
+def test_archive_modes_and_overrides_resolve_before_calibration():
+    cfg = _config('', 'archive=coverage')
+    assert cfg['phenotype'] == ['behaviours.mass_density', 'behaviours.mass_volume']
+    assert cfg['grid']['signal_bounds'] == [[0., 1.], [0., 10.]]
+    cfg = _config('', 'archive=locomotion', 'grid.shape=[16,64]')
+    assert cfg['phenotype'] == ['behaviours.compactness', 'behaviours.coherent_speed']
+    assert cfg['grid']['signal_bounds'] == [[0., 1.05], [-1 / 63, 1.]]
+    assert 'signal_bounds' not in _config('', 'archive=legacy')['grid']
+    custom = _config('', 'phenotype=[behaviours.mass_density,behaviours.mass_volume]',
+                     'grid.features_domain=[[0.25,1],[0,10]]')
+    assert 'signal_bounds' not in custom['grid']
+    with pytest.raises(ValueError, match='at least two bins'):
+        _config('', 'grid.shape=[16,1]')
 
 
 def test_motion_unavailable_and_stationary_have_distinct_bins():
-    config = {
-        'phenotype': ['behaviours.coherent_speed', 'behaviours.mass_volume'],
-        'grid': {'features_domain': [[0., 1.], [0., 1.]], 'shape': [64, 64],
-                 'signal_bounds': [BOUNDS['coherent_speed'], BOUNDS['mass_volume']]},
-        'behaviours': {'coherent_speed': -1., 'mass_volume': 5.},
-    }
+    config = _config('', 'phenotype=[behaviours.coherent_speed,behaviours.mass_volume]', 'grid.shape=[64,64]')
+    config['behaviours'] = {'coherent_speed': -1., 'mass_volume': 5.}
     grid = GridArchive(config)
     assert grid.get_index(qd._archive_features(config)) == (0, 32)
     config['behaviours']['coherent_speed'] = 0.

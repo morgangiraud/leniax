@@ -1,6 +1,6 @@
 # How behavioral signals change what CMA-ME discovers
 
-**Use density × volume (E1) for broad coverage and compactness × coherent speed (E4) for movers.** Compactness × deformation (E6) is the most promising compromise. It found many movers while retaining a wider variety of shapes and activity than E4. The available runs leave the relative ranking of E1 and E6 open.
+**Open-ended discovery uses compactness × deformation (E6) by default.** It found many movers while retaining a wider variety of shapes and activity than E4. Use `archive=coverage` for density × volume (E1) or `archive=locomotion` for compactness × coherent speed (E4). The available runs leave the relative ranking of E1 and E6 open. Only the base CMA-ME preset was tested at these budgets.
 
 ## What changed with a larger budget
 
@@ -44,7 +44,7 @@ E4 covered 53, 56 and 48 shared cells on seeds 1, 2 and 3. E1 covered 41, 39 and
 
 The [previous analysis](../021_archive_axes/README.md) found that moving a global centroid can overstate translation and that density and speed were strongly correlated. This experiment varies only the behavior coordinates. All searches keep the base rule family, fitness, stopping heuristics, first-winner tie convention, optimizer and 64 × 64 grid. Each run used one NVIDIA B200, JAX 0.6.2, 16,384 candidates in batches of 256, 32 Perlin starts, a 128 × 128 world and a horizon of 1,024 steps. The GPU was shared at times, so the comparisons use equal candidate budgets. Motion axes cost an extra replay of each candidate's winning start.
 
-**Calibration.** The [launcher](../../tools/search_signals.py) passes raw bounds in `grid.signal_bounds`. The [evaluator](../../leniax/qd.py) scales each signal into [0, 1] and clips outliers before passing features to CMA-ME. This keeps the random-direction emitter on the same scale across axes. Historical presets without this setting retain native units. Density, centroid speed and anisotropy use [0, 1], volume [0, 10] and compactness [0, 1.05]. Coherent speed and deformation use [−1/63, 1] so missing measurements (−1) occupy bin zero and a measured zero occupies bin one.
+**Calibration.** The [launcher](../../tools/search_signals.py) uses `grid.signal_bounds=auto`. Leniax [derives the raw bounds](../../leniax/behavior.py) from the selected axes and grid size and saves them with the archive. The [evaluator](../../leniax/qd.py) scales each signal into [0, 1] and clips outliers before passing features to CMA-ME. This keeps the random-direction emitter on the same scale across axes. Historical presets without this setting retain native units. Density, centroid speed and anisotropy use [0, 1], volume [0, 10] and compactness [0, 1.05]. Coherent speed and deformation use [−1/63, 1] so missing measurements (−1) occupy bin zero and a measured zero occupies bin one.
 
 **Shape.** [Compactness and anisotropy](../../leniax/shape.py) use circular moments on both periodic coordinates. Compactness divides the effective occupied area by the area of a disk with the same spatial second moment. Anisotropy uses the contrast of the two spatial variances and a mixed term from the two diagonal phase combinations. A band aligned with either diagonal should score near one. Both use the mean of the final 128 valid states, or all valid states for shorter runs.
 

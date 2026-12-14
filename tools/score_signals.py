@@ -141,7 +141,7 @@ def score(path, batch_size, validate=False, cutoff=None):
             if name in MOTION:
                 value = signals[name]
                 raw = -1. if value is None else value
-                if 'signal_bounds' in cfg['grid']:
+                if cfg['grid'].get('signal_bounds') is not None:
                     lo, hi = cfg['grid']['signal_bounds'][i]
                     raw = (raw - lo) / (hi - lo)
                 replayed[i] = raw

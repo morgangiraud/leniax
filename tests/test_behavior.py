@@ -87,7 +87,7 @@ def test_search_axes_match_replayed_clips_without_changing_survival(workers):
 
     folder = str(Path(__file__).resolve().parents[1] / 'conf')
     with initialize_config_dir(config_dir=folder, version_base='1.3'):
-        cfg = utils.get_container(compose(config_name='config_qd_cmame'), folder)
+        cfg = utils.get_container(compose(config_name='config_qd_cmame', overrides=['archive=legacy']), folder)
     cfg['render_params']['world_size'] = [32, 32]
     cfg['run_params'].update(max_run_iter=150, nb_init_search=3)
 

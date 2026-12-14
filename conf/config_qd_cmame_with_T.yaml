@@ -3,6 +3,7 @@ defaults:
   - render_params: default
   - run_params: default
   - other: qd
+  - archive: discovery
   - _self_
 
 world_params:
@@ -40,18 +41,9 @@ genotype:
       - .1
     type: float
 
-phenotype:
-  - behaviours.mass_density
-  - behaviours.mass_speed
-
 grid:
-  features_domain:
-    - - 0.
-      - 1.
-    - - 0.
-      - 1.
   shape: [25, 25]
-  
+
 algo:
   algorithm: cma_me
   budget: 4096

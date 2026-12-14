@@ -65,7 +65,10 @@ Then use your favorite browser to access the localhost URL of the `docs/_build/h
 
 Both searches use the same Lenia evaluator and archive. Each behavior bin keeps
 the solution with the highest fitness. On ties, the first winner stays in the bin.
-The optimizers use NumPy and SciPy from the standard Leniax environment.
+All five presets use [open-ended discovery](#behavioral-signals) by default.
+The archive separates patterns by spatial compactness and how much they change
+after accounting for translation. The optimizers use NumPy and SciPy from the
+standard Leniax environment.
 
 | Command | How it generates candidates |
 | --- | --- |
@@ -179,14 +182,34 @@ in the browser. Set `other.atlas=false` on a search to save only its numerical r
 
 #### Behavioral signals
 
-The original presets keep their search axes. For example, this small search
-uses density and spatial compactness with the existing CMA-ME optimizer.
+**Open-ended discovery** uses compactness × deformation. In the
+[base CMA-ME study](experiments/022_behavioral_signals/README.md), this pair
+found a mix of moving and changing patterns. On the one seed shared with
+density × volume at 131,072 candidates, it found 225 coherent movers versus
+117 and covered 90 shared evaluation cells versus 98. Larger comparisons
+across rule families and optimizers remain open.
+
+Choose the archive independently of the algorithm and rule preset.
+
+| Hydra option | Archive axes | When to use it |
+| --- | --- | --- |
+| `archive=discovery` (default) | Compactness × deformation | Explore spatial organization and change together. |
+| `archive=coverage` | Density × volume | Explore intensity and size, or skip the motion replay. |
+| `archive=locomotion` | Compactness × coherent speed | Look for patterns that translate together. |
+| `archive=legacy` | Density × centroid speed | Reproduce the previous base, `with_T`, `behaviours` and `3c6k` axes. |
+| `archive=parameters` | First kernel's growth parameters m × s | Reproduce the previous `v2` grid. |
 
 ```sh
-uv run python examples/qd_cmame.py algo.budget=128 algo.batch_size=16 \
-  'phenotype=[behaviours.mass_density,behaviours.compactness]' \
-  'grid.features_domain=[[0,1],[0,1.05]]'
+bash scripts/search.sh cpu both base archive=coverage
+uv run python examples/qd_cmame.py archive=locomotion algo.budget=128
+uv run python examples/qd_map_elites.py -cn config_qd_cmame_v2 archive=parameters
 ```
+
+For a custom pair, pass `'phenotype=[behaviours.mass_density,behaviours.compactness]'`.
+The three new modes use `grid.signal_bounds=auto` to scale both axes to [0, 1].
+Leniax saves the resolved bounds in the archive. To use native units, set
+`grid.signal_bounds=null` and supply `grid.features_domain`. A non-unit domain
+also disables automatic scaling. Previously saved grids keep their coordinates.
 
 | Measure after `behaviours.` | Interpretation |
 | --- | --- |
@@ -202,9 +225,12 @@ the displayed maximum across channels. Temporal measures replay the first
 longest-lived start with a deterministic 2D update. The default comparison
 uses pairs 32 steps apart, sampled every four steps. Short or uniform clips
 can have no usable pair. A correlation at or below 0.8 leaves speed unknown.
-The atlas shows a dash for missing measurements. Search uses −1 and the
-[paired experiments](experiments/022_behavioral_signals/README.md) reserve
-a separate bin for it. The stopping rules and fitness are unchanged.
+The atlas shows a dash for missing measurements. Automatic scaling reserves
+the first bin for missing motion (−1). A measured zero goes in the next bin.
+For very short runs or custom stochastic updates, use `archive=coverage`.
+
+Fitness and stopping rules are unchanged. The [failed measurements README](experiments/failed_measurements/README.md)
+records the six retired statistics, the evidence and migration options.
 
 #### Scaling a search on one machine
 

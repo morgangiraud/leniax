@@ -16,12 +16,13 @@ from leniax import core, kernels, qd, runner, utils
 from leniax.lenia import LeniaIndividual
 
 
-def _config(name='config_qd_cmame_with_T'):
+def _config(name='config_qd_cmame_with_T', overrides=()):
     directory = str(Path(__file__).resolve().parents[1] / 'conf')
     with initialize_config_dir(config_dir=directory, version_base='1.3'):
-        cfg = utils.get_container(compose(config_name=name), directory)
+        cfg = utils.get_container(compose(config_name=name, overrides=list(overrides)), directory)
     cfg['render_params']['world_size'] = [64, 64]
-    cfg['run_params'].update(nb_init_search=3, max_run_iter=32)
+    # Leave room for at least one pair of frames 32 steps apart.
+    cfg['run_params'].update(nb_init_search=3, max_run_iter=64)
     return cfg
 
 
@@ -72,7 +73,7 @@ def test_workers_match_reference_with_partial_chunks(name, genes):
 
 
 def test_custom_random_rule_preserves_full_population_key_when_chunked(monkeypatch):
-    cfg = _config()
+    cfg = _config(overrides=['archive=legacy'])
     cfg['world_params']['get_state_fn_slug'] = 'noisy'
     monkeypatch.setitem(core.register, 'noisy', lambda key, cells, field, dt: cells + 0.01 * jax.random.uniform(key, cells.shape))
     genes = [[0.2, 0.12, 0.1], [0.3, 0.4, 0.2], [0.4, 0.2, 0.3]]

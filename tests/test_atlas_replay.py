@@ -13,10 +13,10 @@ from leniax.lenia import LeniaIndividual
 from leniax.map_elites import Elite
 
 
-def _preset(suffix='', steps=12):
+def _preset(suffix='', steps=12, overrides=()):
     path = str(Path(__file__).resolve().parents[1] / 'conf')
     with initialize_config_dir(config_dir=path, version_base='1.3'):
-        config = utils.get_container(compose(config_name='config_qd_cmame' + suffix), path)
+        config = utils.get_container(compose(config_name='config_qd_cmame' + suffix, overrides=list(overrides)), path)
     config['render_params']['world_size'] = [32, 32]
     config['run_params'].update(max_run_iter=steps, nb_init_search=3)
     return config
@@ -47,7 +47,7 @@ def test_sampled_clip_matches_reference_simulation(suffix):
 
 
 def test_batch_uses_search_descriptor_window_and_detects_lifetime_drift():
-    config = _preset(steps=150)
+    config = _preset(steps=150, overrides=['archive=legacy'])
     config['phenotype'].append('behaviours.mass_volume')
     # One start lasts beyond the 128-step descriptor window, one dies early.
     candidates = [LeniaIndividual(config, jax.random.PRNGKey(42), genes) for genes in ([0.3, 0.3], [0.9, 0.04])]

@@ -1,5 +1,7 @@
 """Periodic shape and motion signals for saved clips and winning starts."""
 
+import math
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -9,6 +11,21 @@ from .shape import shape_signals
 
 
 MOTION = ('coherent_speed', 'deformation', 'motion_confidence')
+
+
+def signal_bounds(axis: str, bins: int) -> list[float]:
+    """Raw range for a normalized behavior axis, after grid size overrides."""
+    name = axis.removeprefix('behaviours.')
+    if name in MOTION:
+        if bins < 2:
+            raise ValueError('Motion axes need at least two bins to distinguish missing measurements from zero')
+        # Reserve bin 0 for missing motion (-1). A measured zero must land
+        # in bin 1 even if floating-point division rounds down (e.g. 25 bins).
+        lo = -1 / (bins - 1)
+        if -lo / (1 - lo) * bins < 1:
+            lo -= math.ulp(1.)
+        return [lo, 1.]
+    return [0., {'compactness': 1.05, 'mass_volume': 10.}.get(name, 1.)]
 
 
 def _motion(frames, interval, R, T, xp):

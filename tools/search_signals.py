@@ -1,7 +1,6 @@
 """Run paired behavioral descriptor experiments with the existing Leniax search."""
 
 import argparse
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -16,11 +15,6 @@ PAIRS = {
     'E5': ('coherent_speed', 'deformation'),
     'E6': ('compactness', 'deformation'),
 }
-
-# The first bin of a lagged signal is reserved for an unavailable measurement.
-# All search coordinates have unit range, including in the direction emitter.
-BOUNDS = {'mass_volume': (0, 10), 'compactness': (0, 1.05),
-          'coherent_speed': (-1 / 63, 1), 'deformation': (-1 / 63, 1)}
 
 
 def main():
@@ -40,11 +34,10 @@ def main():
             if run.exists():
                 raise FileExistsError(f'Choose a new output directory to preserve {run}')
             x, y = PAIRS[experiment]
-            bounds = [BOUNDS.get(name, (0, 1)) for name in (x, y)]
             print(f'{experiment}  {x} × {y}  seed {seed}  {run}', flush=True)
             subprocess.run([
                 sys.executable, '-m', 'examples.qd_cmame', f'phenotype=[behaviours.{x},behaviours.{y}]',
-                'grid.shape=[64,64]', f'+grid.signal_bounds={json.dumps(bounds)}',
+                'grid.shape=[64,64]', 'grid.signal_bounds=auto',
                 f'run_params.seed={seed}', f'algo.budget={args.budget}', f'algo.batch_size={args.batch}',
                 f'++algo.chunk_size={args.chunk}', f'++algo.device={args.device}', '++algo.devices=all',
                 '++algo.log_freq=8', f'other.atlas={args.atlas}', 'hydra.job.chdir=true', f'hydra.run.dir={run}',

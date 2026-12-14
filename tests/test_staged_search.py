@@ -10,10 +10,10 @@ from leniax import qd, utils
 from leniax.lenia import LeniaIndividual
 
 
-def _compare_evaluators(name: str, genes: list[list[float]], fitness_coef: float = 1.) -> list[LeniaIndividual]:
+def _compare_evaluators(name: str, archive: str, genes: list[list[float]], fitness_coef: float = 1.) -> list[LeniaIndividual]:
     directory = str(Path(__file__).resolve().parents[1] / 'conf')
     with initialize_config_dir(config_dir=directory, version_base='1.3'):
-        config = utils.get_container(compose(config_name=name), directory)
+        config = utils.get_container(compose(config_name=name, overrides=[f'archive={archive}']), directory)
     config['render_params']['world_size'] = [64, 64]
     config['run_params'].update(nb_init_search=4, max_run_iter=80)
 
@@ -43,13 +43,13 @@ def test_staged_search_preserves_ties_and_descriptors_with_variable_time_steps()
     # Only the middle candidate has starts that survive screening. Its speed
     # descriptor must use T=20 when replayed, while the first candidate uses T=2.
     results = _compare_evaluators(
-        'config_qd_cmame_with_T', [[0., 0.65, 0.05], [1., 0.14, 0.15], [0.2, 0.9, 0.03]], fitness_coef=-1.25
+        'config_qd_cmame_with_T', 'legacy', [[0., 0.65, 0.05], [1., 0.14, 0.15], [0.2, 0.9, 0.03]], fitness_coef=-1.25
     )
     assert [ind.fitness / -1.25 >= 20 for ind in results] == [False, True, False]
     assert results[0].qd_config['algo']['best_init_idxs'] == [1, 2, 3]
 
 
 def test_staged_search_preserves_v2_genotype_descriptors() -> None:
-    results = _compare_evaluators('config_qd_cmame_v2', [[0.2, 0.3], [0.8, 0.1]])
+    results = _compare_evaluators('config_qd_cmame_v2', 'parameters', [[0.2, 0.3], [0.8, 0.1]])
     np.testing.assert_allclose([ind.features for ind in results], [[0.18, 0.03], [0.42, 0.01]])
     assert results[1].qd_config['algo']['best_init_idxs'] == [0, 1, 2, 3]

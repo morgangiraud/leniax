@@ -1,0 +1,4 @@
+# @package _global_
+phenotype: [behaviours.mass_density, behaviours.mass_speed]
+grid:
+  features_domain: [[0, 1], [0, 1]]

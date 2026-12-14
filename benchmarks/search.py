@@ -140,6 +140,7 @@ def compare(baseline, current):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--algorithm", choices=["cma_me", "map_elites"], default="cma_me")
+    parser.add_argument("--archive", choices=["discovery", "coverage", "locomotion", "legacy"], default="discovery")
     parser.add_argument("--device", choices=["cpu", "gpu", "tpu"], default="cpu")
     parser.add_argument("--devices", default="1", help="Number of local devices to use, or 'all'")
     parser.add_argument("--workers", type=int, default=1, help="Use >1 CPU workers to stop individual starts on failure")
@@ -172,7 +173,7 @@ def main():
 
     directory = str(Path(__file__).resolve().parents[1] / "conf")
     with hydra.initialize_config_dir(config_dir=directory, version_base="1.3"):
-        cfg = hydra.compose(config_name="config_qd_cmame")
+        cfg = hydra.compose(config_name="config_qd_cmame", overrides=[f"archive={args.archive}"])
     cfg.run_params.seed = args.seed
     cfg.run_params.max_run_iter = args.steps
     cfg.run_params.nb_init_search = args.starts

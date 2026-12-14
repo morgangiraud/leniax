@@ -1,22 +1,45 @@
 # Leniax
 
-Leniax is a [Lenia](https://chakazul.github.io/lenia.html) simulation library powered by JAX.
-It can efficiently simulate, render Lenia worlds and compute statistics.
+Leniax uses JAX to simulate [Lenia](https://chakazul.github.io/lenia.html),
+search for creatures and explore their behavior in a browser. It also supports
+differentiable simulations and gradient-based training.
 
-It can also be used to search for creatures, initial conditions, kernels, and growth functions using Quality-Diversity algorithms and/or gradient optimization as the simulation engine is also fully differentiable.
+## Quick start
 
-## Installation
-
-Use Python 3.11 or 3.12 with [uv](https://docs.astral.sh/uv/). The default environment targets CPU.
+Use a terminal with Git, Bash, Make and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+On Windows, use WSL. The CPU demo needs no GPU, FFmpeg executable or web server.
 
 ```sh
-git clone https://github.com/morgangiraud/leniax
+git clone https://github.com/morgangiraud/leniax.git
 cd leniax
+make demo
+```
+
+The first run uses uv to set up Python 3.12 and the locked packages in `.venv`.
+It searches 128 candidates each with CMA-ME and MAP-Elites. **Open
+`outputs/index.html` in a browser** and click a thumbnail to play a creature.
+Try **Relief** or **Trails**, then choose a format and click **Export**.
+
+On a remote machine, run `make explore`, forward port 8000 through your IDE
+or SSH and visit [localhost:8000](http://127.0.0.1:8000/). Press Ctrl+C to stop.
+Use `make explore PORT=8080` if the default port is busy.
+
+For the same demo on Linux with an NVIDIA GPU, run
+`CUDA_VISIBLE_DEVICES=0 make demo DEVICE=gpu`. This uses a separate `.venv-gpu`.
+See [larger searches](#explore-and-compare-searches) for full runs and
+[installation](docs/installation.md) for GPU setup and troubleshooting.
+
+## Development installation
+
+For the library and test tools, use Python 3.11 or 3.12 from the repository root.
+
+```sh
 uv sync --locked --python 3.12
 uv run --no-sync make test
 ```
 
-The same environment runs simulations, search and neural training. Install the FFmpeg executable for video output and run `uv run --no-sync make ci` to include all examples. See [installation](docs/installation.md) for details.
+Install the FFmpeg executable for the standalone video examples and run
+`uv run --no-sync make ci` to include all examples.
 
 ## Usage
 
@@ -78,9 +101,9 @@ the random streams and CMA state, which are not saved. Use the
 
 #### Explore and compare searches
 
-Run the launcher from the repository root with Python 3.12 and uv available. It sets up
-the environment, runs the search and refreshes `outputs/index.html` with all available
-galleries. Pick a command for your machine.
+These commands run a full 4,096-candidate base search. The launcher sets up the
+environment, saves each run in its own directory and refreshes `outputs/index.html`
+with all available galleries. Pick a command for your machine.
 
 ```sh
 bash scripts/search.sh cpu cmame base
@@ -89,7 +112,8 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 bash scripts/search.sh gpu cmame base algo.batch_si
 
 You can substitute `map_elites` or `both` for `cmame` and choose `base`, `with_T`,
 `behaviours`, `3c6k`, `v2` or `all` as a preset. Select idle GPUs before running the
-GPU command. The launcher uses GPU 0 by default.
+GPU command. The launcher uses GPU 0 by default. Omitting both the algorithm and
+preset runs ten searches, one for each combination.
 
 Open `outputs/index.html` in a browser. To refresh the comparison and serve
 the local results, run the command below. On a remote machine, forward

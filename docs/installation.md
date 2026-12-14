@@ -1,10 +1,41 @@
-# Installation
+# Installation and first search
 
-The CPU environment supports Python 3.11 and 3.12. Install [uv](https://docs.astral.sh/uv/) and use the repository lockfile for reproducible searches.
+## Run the CPU demo
+
+Install Git, Bash, Make and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Use a Linux or macOS terminal, or WSL on Windows. The first run needs internet
+access to download missing packages and Python 3.12 if needed.
 
 ```sh
-git clone https://github.com/morgangiraud/leniax
+git clone https://github.com/morgangiraud/leniax.git
 cd leniax
+make demo
+```
+
+The launcher creates `.venv` and runs two small searches. Each evaluates 128
+candidates with eight starts for up to 160 steps. Open `outputs/index.html`
+in your browser to compare the two algorithms. Click **Explore** to browse a
+run, or choose a thumbnail to play that creature. Each `atlas.html` also works
+on its own, so you can copy one gallery to another machine.
+
+For a remote checkout, run `make explore` in the repository root. Forward port
+8000 through your editor or SSH, then open [localhost:8000](http://127.0.0.1:8000/).
+Press Ctrl+C to stop serving. Use `make explore PORT=8080` to change the port.
+
+If Make is unavailable, run the same demo directly with Bash and open
+`outputs/index.html`.
+
+```sh
+bash scripts/search.sh cpu both base algo.budget=128 algo.batch_size=16 \
+    run_params.nb_init_search=8 run_params.max_run_iter=160
+```
+
+## Development and tests
+
+The CPU environment supports Python 3.11 and 3.12. Run these commands from
+the checkout for the development tools and unit tests.
+
+```sh
 uv sync --locked --python 3.12
 uv run --no-sync make test
 ```
@@ -20,15 +51,27 @@ For a library-only install in an existing virtual environment use `python -m pip
 
 ## GPU search
 
-The CPU environment has no CUDA requirement. On a Linux machine with a
-compatible NVIDIA driver, use a separate environment with the CUDA 12 extra
-provided by the repository's pinned JAX release. Run from the repository root.
+On Linux with a compatible NVIDIA driver, use `nvidia-smi` to find an available
+GPU. Replace `0` below with its index. The launcher installs the CUDA 12 extra
+in `.venv-gpu` and generates the same comparison page as the CPU demo.
 
 ```sh
-uv venv --python 3.12 .venv-gpu
+CUDA_VISIBLE_DEVICES=0 make demo DEVICE=gpu
+```
+
+If no GPU appears, check `nvidia-smi` and `CUDA_VISIBLE_DEVICES`. An explicit
+GPU request fails when no GPU is available. You can still run `make demo` on CPU.
+
+For a larger search with two GPUs, run the following from the repository root.
+
+```sh
+CUDA_VISIBLE_DEVICES=0,1 bash scripts/search.sh gpu cmame base algo.batch_size=128 ++algo.chunk_size=64
+```
+
+To benchmark the GPU setup after running the launcher, activate its environment.
+
+```sh
 source .venv-gpu/bin/activate
-uv export --locked --no-emit-project --no-hashes -o .venv-gpu/requirements.txt
-uv pip install -r .venv-gpu/requirements.txt -e . 'jax[cuda12]==0.6.2'
 uv pip check
 # On a shared host, select available GPU indices before starting JAX.
 export CUDA_DEVICE_ORDER=PCI_BUS_ID
@@ -38,8 +81,7 @@ python -c "import jax; print(jax.local_devices(backend='gpu'))"
 python -m benchmarks.search --device gpu --devices all --staged --steps 32 --starts 2 --repetitions 1
 ```
 
-Use the activated environment's `python` for GPU commands. An explicit
-`++algo.device=gpu` or `--device gpu` fails if JAX cannot find a GPU.
+Use the activated environment's `python` for GPU commands.
 Replace `0,1` with the indices you intend to use from `nvidia-smi`. JAX
 numbers visible devices from zero. `--devices all` uses every visible GPU.
 The optimizer and archive stay in one process on the host. See the

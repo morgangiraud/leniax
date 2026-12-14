@@ -7,6 +7,7 @@ usage() {
     exit 2
 }
 [[ -f uv.lock && -f examples/qd_cmame.py ]] || { echo "Run from the root of the Leniax checkout." >&2; exit 2; }
+command -v uv >/dev/null || { echo "Install uv first using https://docs.astral.sh/uv/getting-started/installation/" >&2; exit 2; }
 backend=${1:-}
 case "$backend" in
     cpu) env_dir=.venv; devices=1; export JAX_PLATFORMS=cpu ;;
@@ -67,4 +68,5 @@ echo "Completed. Search results: $root"
 if [[ $gallery == true ]]; then
     "$python_bin" -m leniax.atlas outputs --index-only
     echo "Compare searches: $PWD/outputs/index.html"
+    echo "Open that file in a browser or run 'make explore' to serve it locally."
 fi

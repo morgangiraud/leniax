@@ -1,14 +1,19 @@
-.PHONY: all install docs explore lint typecheck test test-examples ci yapf zip
+.PHONY: all install demo docs explore lint typecheck test test-examples ci yapf zip
 all: test
 
 install:
 	uv sync --locked
 
+DEVICE ?= cpu
+demo:
+	bash scripts/search.sh "$(DEVICE)" both base algo.budget=128 algo.batch_size=16 run_params.nb_init_search=8 run_params.max_run_iter=160
+
 PORT ?= 8000
 ATLAS_PYTHON ?= $(firstword $(wildcard .venv/bin/python .venv-gpu/bin/python) python3)
 explore:
 	$(ATLAS_PYTHON) -m leniax.atlas outputs --index-only
-	python3 -m http.server $(PORT) --bind 127.0.0.1 --directory outputs
+	@echo "Open http://127.0.0.1:$(PORT)/ in a browser. Press Ctrl+C to stop."
+	$(ATLAS_PYTHON) -m http.server $(PORT) --bind 127.0.0.1 --directory outputs
 
 docs:
 	$(MAKE) -C docs clean

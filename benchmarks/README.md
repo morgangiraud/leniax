@@ -10,12 +10,12 @@ each comparison. Keep hardware, CPU affinity, versions, seed and workload fixed.
 Try a short CPU run and verify another run against its JSON report.
 
 ```sh
-uv run python -m benchmarks.search --batch-size 2 --starts 2 --steps 32 --output baseline.json
-uv run python -m benchmarks.search --batch-size 2 --starts 2 --steps 32 --staged --screening-steps 16 --compare baseline.json
+uv run python -m benchmarks.search --batch-size 8 --starts 2 --steps 32 --output baseline.json
+uv run python -m benchmarks.search --batch-size 8 --starts 2 --steps 32 --staged --screening-steps 16 --compare baseline.json
 ```
 
 The default workload replays the first population from
-[`config_qd_cmame.yaml`](../conf/config_qd_cmame.yaml). MAP-Elites samples
+[`config_qd_cmame.yaml`](../conf/config_qd_cmame.yaml). CMA-ME samples
 16 candidates with 32 starts each on 128×128 grids over 1,024 steps. For the
 full batch run
 
@@ -24,9 +24,12 @@ uv run python -m benchmarks.search --seed 1 --generation 1 --repetitions 3 --out
 uv run python -m benchmarks.search --seed 1 --generation 1 --repetitions 3 --staged --compare full.json --output staged.json
 ```
 
-- `--batch-size` counts candidates in one generation. The search algorithm,
-  sampled genes and initialization keys are recorded in the workload. Regenerate
-  reference JSON files after changing the search algorithm.
+- Select `--algorithm cma_me` (default) or `--algorithm map_elites`. Generate
+  a baseline for each. Reports from the original four-emitter benchmark without
+  an algorithm field are interpreted as CMA-ME.
+- `--batch-size` counts the total candidates per generation. To repeat a
+  historical CMA-ME workload, multiply its per-emitter size by four. Use
+  `--batch-size 16` to reproduce the original default.
 - The timed evaluator includes initialization, kernel preparation, simulation
   and scoring. Optimizer setup, archive updates, plotting and rendering are
   outside the timer. Throughput counts candidate parameter sets per second.
@@ -45,11 +48,20 @@ uv run python -m benchmarks.search --seed 1 --generation 1 --repetitions 3 --sta
   The memory fields report process peak RSS and, where available, device
   allocation high water marks in bytes. They include setup and earlier calls.
 
+### Reproducing CMA-ME searches
+
+The optimizer uses the seeded Gaussian, fitness, random-direction and improvement
+groups in that order. It preserves the original covariance update and the
+`1e-6` adjustment near grid boundaries. If a sampled row is still out of bounds
+after 256 attempts, the search clips that row to the sampling domain.
+Exact candidate sequences can vary with the numerical libraries and hardware,
+especially for higher-dimensional covariance matrices.
+
 ### How screening works
 
 The default benchmark and library evaluator run all starts to the step limit.
-The [MAP-Elites example](../examples/qd_map_elites.py) enables staged evaluation by
-default. Pass `++algo.staged=false` to the example to disable it or
+The [CMA-ME](../examples/qd_cmame.py) and [MAP-Elites](../examples/qd_map_elites.py)
+examples enable staged evaluation by default. Pass `++algo.staged=false` to disable it or
 `++algo.screening_steps=144` to change the first pass. The matching library
 options are `staged=True` and `screening_steps=144`.
 

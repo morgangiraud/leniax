@@ -46,13 +46,14 @@ grid:
   shape: [16, 16]
   
 algo:
-  # Generic
+  algorithm: cma_me
   budget: 4096
   batch_size: 16
   sampling_domain:
     - 0.
     - 1.
-  # Gaussian mutation standard deviation in the sampling domain
+  # Initial CMA step size and Gaussian mutation scale
+  sigma0: 0.15
   mut_sigma0: 0.01
 
 other:

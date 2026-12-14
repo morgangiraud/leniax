@@ -54,6 +54,10 @@ def test_search_comparison_requires_same_work_and_results():
     assert search.compare(baseline, {**baseline, "timing": {"median_seconds": 3.0}}) == 2
     with pytest.raises(ValueError):
         search.compare(baseline, {**baseline, "workload": {"seed": 2}})
+    # Untagged reports are from the original CMA-ME benchmark.
+    assert search.compare(baseline, {**baseline, "workload": {"seed": 1, "algorithm": "cma_me"}}) == 1
+    with pytest.raises(ValueError):
+        search.compare(baseline, {**baseline, "workload": {"seed": 1, "algorithm": "map_elites"}})
     for change in ({"fitness": [2]}, {"features": [[0.9, 0.3]]}, {"winners": [[0]]}, {"bins": [[1, 3]]}):
         with pytest.raises(AssertionError):
             search.compare(baseline, {**baseline, **change})

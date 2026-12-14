@@ -38,33 +38,44 @@ Then use your favorite browser to access the localhost URL of the `docs/_build/h
 
 ## Search and training
 
-### MAP-Elites search
+### CMA-ME and MAP-Elites search
 
-The [search example](examples/qd_map_elites.py) samples the first population
-uniformly. Each behavior bin keeps its highest-scoring solution, preserving the
-first winner on ties. New candidates are Gaussian mutations of elites sampled
-uniformly from occupied bins. The grid uses clipped coordinates so descriptors
-outside the configured domain land in the nearest edge bin.
+Both searches use the same Lenia evaluator and archive. Each behavior bin keeps
+the solution with the highest fitness. On ties, the first winner stays in the bin.
+The optimizers use NumPy and SciPy from the standard Leniax environment.
 
-Try a small two-generation search with FFmpeg installed.
+| Command | How it generates candidates |
+| --- | --- |
+| [CMA-ME](examples/qd_cmame.py) | One group mutates archive winners with Gaussian noise. Three independent CMA-ES distributions adapt to fitness, progress along a random behavior direction and archive improvements. |
+| [MAP-Elites](examples/qd_map_elites.py) | The first population is uniform. Later generations mutate parents sampled uniformly from occupied bins. |
+
+Try either two-generation search with FFmpeg installed.
 
 ```sh
+uv run python examples/qd_cmame.py algo.budget=16 algo.batch_size=8 run_params.nb_init_search=3 run_params.max_run_iter=64 other.render_bests=false
 uv run python examples/qd_map_elites.py algo.budget=16 algo.batch_size=8 run_params.nb_init_search=3 run_params.max_run_iter=64 other.render_bests=false
 ```
 
+The example filename selects the search. In Python, `leniax.qd.build_optimizer(config)`
+reads `algo.algorithm`. The shipped `config_qd_cmame*` presets select `cma_me`.
+Configurations without a selector default to `map_elites`.
+
 - `algo.budget` counts individual candidates. The last batch can be smaller.
-- `algo.batch_size` sets the total number of candidates per generation.
-- `algo.mut_sigma0` sets the standard deviation of mutations in the sampling domain.
-- `++algo.screening_steps=144` controls the first pass. See [search benchmarks](benchmarks/README.md) for comparisons with full evaluation.
+- `algo.batch_size` counts **all candidates per generation**. For CMA-ME, use
+  16 to reproduce the original four groups of four. If a batch cannot split
+  evenly, the groups receive one extra candidate each in the order listed above
+  until the remainder runs out.
+- `algo.mut_sigma0` controls Gaussian mutation. `algo.sigma0` sets the initial
+  step size of each CMA-ES distribution and defaults to 0.15.
+- `++algo.screening_steps=144` controls the first pass. See the
+  [search benchmarks](benchmarks/README.md) for full and staged comparisons.
 
-The example writes a portable `final.json` archive, metrics, plots and a video to
-the Hydra output directory. Load it with `leniax.qd.load_qd_grid_and_config(path)`.
+Both examples write a portable `final.json` archive, metrics, plots and a video to
+the Hydra output directory. Load results with `leniax.qd.load_qd_grid_and_config(path)`.
 Each elite stores its parameters, fitness, descriptors and replay configuration.
-
-The old command `examples/qd_cmame.py` and `config_qd_cmame*` preset names still
-work. They now run MAP-Elites. The former CMA-ME algorithm generated different
-populations, so create fresh benchmark baselines. For old `final.p` archives use
-[the earlier version](https://github.com/morgangiraud/leniax/tree/8c0a19a).
+The archive supports replaying individuals. Resuming the optimizer also requires
+the random streams and CMA state, which are not saved. Use the
+[earlier version](https://github.com/morgangiraud/leniax/tree/8c0a19a) for old `final.p` archives.
 
 #### Replaying earlier searches
 

@@ -1,4 +1,4 @@
-"""Time evaluation of one seeded MAP-Elites population, including initialization and scoring."""
+"""Time evaluation of a seeded search population, including initialization and scoring."""
 
 import argparse
 import json
@@ -48,7 +48,7 @@ def benchmark(config, generation, repetitions, *, staged=False, screening_steps=
         }
 
     workload = {
-        "algorithm": "map_elites",
+        "algorithm": optimizer.algorithm,
         "generation": generation,
         "seed": config["run_params"]["seed"],
         "steps": config["run_params"]["max_run_iter"],
@@ -91,7 +91,8 @@ def benchmark(config, generation, repetitions, *, staged=False, screening_steps=
 
 
 def compare(baseline, current):
-    if baseline["workload"] != current["workload"]:
+    # Original reports predate the selector and always used the four CMA-ME emitters.
+    if {"algorithm": "cma_me", **baseline["workload"]} != {"algorithm": "cma_me", **current["workload"]}:
         raise ValueError("Cannot compare different search populations or simulation settings")
     for key in ("backend", "device", "logical_cpus"):
         if baseline["environment"][key] != current["environment"][key]:
@@ -107,6 +108,7 @@ def compare(baseline, current):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--algorithm", choices=["cma_me", "map_elites"], default="cma_me")
     parser.add_argument("--device", choices=["cpu", "gpu", "tpu"], default="cpu")
     parser.add_argument("--staged", action="store_true", help="Screen starts before replaying survivors")
     parser.add_argument("--screening-steps", type=int, default=144)
@@ -131,6 +133,7 @@ def main():
     cfg.run_params.max_run_iter = args.steps
     cfg.run_params.nb_init_search = args.starts
     cfg.algo.batch_size = args.batch_size
+    cfg.algo.algorithm = args.algorithm
     config = utils.get_container(cfg, directory)
     device = jax.devices(args.device)[0]
     with jax.default_device(device):

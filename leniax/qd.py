@@ -13,7 +13,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .map_elites import GridArchive, MapElites
+from .cma_me import CmaMe
+from .map_elites import GridArchive, GridSearch, MapElites
 from . import core as leniax_core
 from . import utils as leniax_utils
 from . import loader as leniax_loader
@@ -259,15 +260,20 @@ def _apply_scores(inds: List[LeniaIndividual], scores: Dict, fitness_coef: float
     return inds
 
 
-def build_optimizer(config: Dict) -> MapElites:
-    """Use the same seeded MAP-Elites search for simulation and benchmarking."""
-    return MapElites(config)
+def build_optimizer(config: Dict) -> GridSearch:
+    """Use the configured search for simulations and benchmarks."""
+    algorithm = config['algo'].get('algorithm', 'map_elites')
+    if algorithm == 'cma_me':
+        return CmaMe(config)
+    if algorithm == 'map_elites':
+        return MapElites(config)
+    raise ValueError(f"Unknown search algorithm {algorithm!r}. Choose cma_me or map_elites.")
 
 
 def run_qd_search(
     rng_key: jax.Array,
     qd_config: Dict,
-    optimizer: MapElites,
+    optimizer: GridSearch,
     fitness_domain: Tuple[int, int],
     eval_fn: Callable,
     log_freq: int = 1,
@@ -320,7 +326,7 @@ def run_qd_search(
 
 
 def load_qd_grid_and_config(grid_fullpath: str) -> Tuple[GridArchive, Dict]:
-    """Load a MAP-Elites JSON archive and its simulation configuration."""
+    """Load a search grid from JSON and its simulation configuration."""
     archive = GridArchive.load(grid_fullpath)
     return archive, archive.qd_config
 
@@ -425,7 +431,7 @@ def save_heatmap(archive: GridArchive, fitness_domain: Tuple, fullpath: str):
     image = ax.imshow(values.T, origin='lower', extent=(*x, *y), aspect='auto', interpolation='nearest',
                       vmin=fitness_domain[0], vmax=fitness_domain[1], cmap='magma')
     fig.colorbar(image, ax=ax, label='Fitness')
-    ax.set(title='MAP-Elites', xlabel='Behavior 1', ylabel='Behavior 2')
+    ax.set(title='CMA-ME' if archive.algorithm == 'cma_me' else 'MAP-Elites', xlabel='Behavior 1', ylabel='Behavior 2')
     fig.tight_layout()
     fig.savefig(fullpath)
     plt.close(fig)

@@ -9,7 +9,7 @@ uv sync --locked --python 3.12
 uv run --no-sync make test
 ```
 
-For the complete example suite, first install the FFmpeg executable using your system package manager. The default JAX environment includes the training examples and MAP-Elites search.
+For the complete example suite, first install the FFmpeg executable using your system package manager. The default JAX environment includes the training examples and both CMA-ME and MAP-Elites search.
 
 ```sh
 uv sync --locked

@@ -1,4 +1,4 @@
-"""Exercise the MAP-Elites grid on the two-dimensional Rastrigin function."""
+"""Exercise the configured search grid on the two-dimensional Rastrigin function."""
 
 from functools import partial
 from pathlib import Path

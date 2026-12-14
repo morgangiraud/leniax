@@ -39,6 +39,10 @@ dev = [
 [tool.setuptools]
 packages = ["leniax"]
 
+[tool.uv]
+# Local non-editable installs must rebuild the wheel when a module changes.
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "leniax/*.py" }]
+
 [tool.ruff]
 line-length = 160
 

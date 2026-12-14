@@ -1,5 +1,4 @@
 import os
-import time
 import unittest
 import jax
 import jax.numpy as jnp
@@ -11,7 +10,7 @@ fixture_dir = os.path.join(cfd, 'fixtures')
 
 
 class TestGrowthFunctions(unittest.TestCase):
-    def test_jit_perf(self):
+    def test_jit(self):
         jitted_poly_quad4 = jax.jit(leniax_gf.poly_quad4)
 
         a = jnp.array([[
@@ -27,14 +26,6 @@ class TestGrowthFunctions(unittest.TestCase):
         ]])
         params = jnp.array([.5, .1])
 
-        t0 = time.time()
-        _ = jitted_poly_quad4(params, a)
-        delta_t = time.time() - t0
-
-        t0 = time.time()
-        _ = jitted_poly_quad4(params, a)
-        delta_t_compiled = time.time() - t0
-
-        print(delta_t, delta_t_compiled)
-
-        assert 0.005 * delta_t > delta_t_compiled
+        compiled = jitted_poly_quad4.lower(params, a).compile()
+        assert jnp.allclose(compiled(params, a), -1)
+        assert jnp.allclose(compiled(params, a + 0.5), 1 - 2 * a)

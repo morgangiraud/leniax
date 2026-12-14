@@ -20,7 +20,7 @@ config_path = os.path.join(cdir, '..', 'outputs', 'collection-01', '00-genesis',
 config_name = "config"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def launch(omegaConf: DictConfig) -> None:
     base_config = leniax_utils.get_container(omegaConf, config_path)
     base_config['kernels_params'] = []

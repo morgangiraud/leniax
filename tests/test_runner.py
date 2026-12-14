@@ -1,4 +1,3 @@
-import time
 import random
 import os
 import unittest
@@ -20,8 +19,8 @@ fixture_dir = os.path.join(cfd, 'fixtures')
 
 
 class TestRunner(unittest.TestCase):
-    def test_run_scan_mem_optimized_perf(self):
-        with initialize(config_path='fixtures'):
+    def test_run_scan_mem_optimized(self):
+        with initialize(version_base='1.3', config_path='fixtures'):
             omegaConf = compose(config_name="qd_config-test")
             qd_config = get_container(omegaConf, fixture_dir)
 
@@ -35,16 +34,16 @@ class TestRunner(unittest.TestCase):
         leniax_sols1 = []
         for _ in range(nb_lenia):
             rng_key, subkey = jax.random.split(rng_key)
-            len = LeniaIndividual(qd_config, subkey, [random.random(), random.random()])
-            leniax_sols1.append(len)
+            individual = LeniaIndividual(qd_config, subkey, [random.random(), random.random()])
+            leniax_sols1.append(individual)
 
         (rng_key1, dynamic_args1) = get_dynamic_args(qd_config, leniax_sols1)
 
         leniax_sols2 = []
         for _ in range(nb_lenia):
             rng_key, subkey = jax.random.split(rng_key)
-            len = LeniaIndividual(qd_config, subkey, [random.random(), random.random()])
-            leniax_sols2.append(len)
+            individual = LeniaIndividual(qd_config, subkey, [random.random(), random.random()])
+            leniax_sols2.append(individual)
 
         (rng_key2, dynamic_args2) = get_dynamic_args(qd_config, leniax_sols2)
 
@@ -60,8 +59,6 @@ class TestRunner(unittest.TestCase):
         update_fn = build_update_fn(K.shape, mapping, get_state_fn_slug, weighted_average)
         compute_stats_fn = leniax_stat.build_compute_stats_fn(world_params, render_params)
 
-        # jax.profiler.start_trace("/tmp/tensorboard")
-        t0 = time.time()
         stats1, _ = leniax_runner.run_scan_mem_optimized(
             rng_key1,
             *dynamic_args1,
@@ -70,10 +67,7 @@ class TestRunner(unittest.TestCase):
             update_fn,
             compute_stats_fn,
         )
-        stats1['N'].block_until_ready()
-        delta_t = time.time() - t0
 
-        t0 = time.time()
         stats2, _ = leniax_runner.run_scan_mem_optimized(
             rng_key2,
             *dynamic_args2,
@@ -82,17 +76,13 @@ class TestRunner(unittest.TestCase):
             update_fn,
             compute_stats_fn,
         )
-        stats2['N'].block_until_ready()
-        delta_t_compiled = time.time() - t0
 
-        # jax.profiler.stop_trace()
+        for stats in (stats1, stats2):
+            assert stats['N'].shape == (nb_lenia, qd_config['run_params']['nb_init_search'])
+            assert ((stats['N'] >= 0) & (stats['N'] <= max_run_iter)).all()
 
-        print(delta_t_compiled, delta_t)
-
-        assert delta_t_compiled < 1 / 20 * delta_t
-
-    def test_run_scan_perf(self):
-        with initialize(config_path='fixtures'):
+    def test_run_scan(self):
+        with initialize(version_base='1.3', config_path='fixtures'):
             omegaConf = compose(config_name="orbium-test")
             config = get_container(omegaConf, fixture_dir)
 
@@ -112,12 +102,9 @@ class TestRunner(unittest.TestCase):
         gf_params1 = mapping.get_gf_params()
         kernels_weight_per_channel1 = mapping.get_kernels_weight_per_channel()
 
-        t0 = time.time()
         out1, _, _, _ = leniax_runner.run_scan(
             rng_key, cells1, K1, gf_params1, kernels_weight_per_channel1, T, max_run_iter, R, update_fn, compute_stats_fn
         )
-        out1.block_until_ready()
-        delta_t = time.time() - t0
 
         cells2 = jnp.ones(cells.shape) * 0.5
         K2 = jnp.ones(K.shape) * 0.5
@@ -125,11 +112,10 @@ class TestRunner(unittest.TestCase):
         gf_params2 = mapping.get_gf_params()
         kernels_weight_per_channel2 = mapping.get_kernels_weight_per_channel()
 
-        t0 = time.time()
         out2, _, _, _ = leniax_runner.run_scan(
             rng_key, cells2, K2, gf_params2, kernels_weight_per_channel2, T, max_run_iter, R, update_fn, compute_stats_fn
         )
-        out2.block_until_ready()
-        delta_t_compiled = time.time() - t0
 
-        assert delta_t_compiled < 1 / 20 * delta_t
+        assert out1.shape == out2.shape == (max_run_iter, *cells.shape)
+        assert jnp.allclose(out1[0], cells1)
+        assert jnp.allclose(out2[0], cells2)

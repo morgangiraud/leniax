@@ -8,4 +8,3 @@ leniax.video package
 
 .. autofunction:: render_video
 .. autofunction:: render_gif
-.. autofunction:: render_qd_search

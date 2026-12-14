@@ -34,11 +34,11 @@ absl_logging.set_verbosity(absl_logging.ERROR)
 # python examples/run.py render_params.world_size='[512, 512]' world_params.scale=4
 ###
 cdir = os.path.dirname(os.path.realpath(__file__))
-config_path = os.path.join(cdir, '..', 'conf', 'species', '2d', '1c-1k')
+config_path = os.path.join(cdir, '..', 'conf')
 config_name = "config_init_search"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def search(omegaConf: DictConfig) -> None:
     config = leniax_utils.get_container(omegaConf, config_path)
     leniax_utils.set_log_level(config)
@@ -74,6 +74,8 @@ def search(omegaConf: DictConfig) -> None:
     for idx_best, best in enumerate(results):
         logging.info(f"Search: best run length: {best.fitness}")
         config = best.get_config()
+        _, starts = leniax_qd.replay_initial_states(config)
+        config['run_params']['init_cells'] = starts[config['algo']['best_init_idxs'][0]]
         save_dir = os.path.join(parent_dir, f"{str(idx_best).zfill(4)}")  # changed by hydra
         leniax_utils.check_dir(save_dir)
 
@@ -81,6 +83,9 @@ def search(omegaConf: DictConfig) -> None:
         logging.info("Simulation: start.")
         start_time = time.time()
         all_cells, _, _, stats_dict = leniax_helpers.init_and_run(best.rng_key, config, with_jit=True, stat_trunc=True)
+        if not len(all_cells):
+            logging.info("No valid frames for this initial state.")
+            continue
         all_cells = all_cells[:, 0]
         total_time = time.time() - start_time
         nb_iter_done = len(all_cells)

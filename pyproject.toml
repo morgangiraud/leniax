@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leniax"
+version = "0.2.1"
+description = "Differentiable Lenia simulation and search with JAX"
+readme = "README.md"
+authors = [{ name = "Morgan Giraud" }]
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "absl-py>=2",
+    "ffmpeg-python>=0.2",
+    "hilbertcurve>=2.0.5",
+    "hydra-core>=1.3.2,<1.4",
+    "jax>=0.4.38,<0.7",
+    "matplotlib>=3.8,<3.10",
+    "numpy>=1.26,<2",
+    "omegaconf>=2.3",
+    "pillow>=10",
+    "pyyaml>=6",
+    "scipy>=1.12",
+]
+
+[project.urls]
+Repository = "https://github.com/morgangiraud/leniax"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13,<2",
+    "pytest>=8,<9",
+    "ruff>=0.9",
+    "types-PyYAML",
+    "yapf>=0.43",
+]
+
+[tool.setuptools]
+packages = ["leniax"]
+
+[tool.setuptools.package-data]
+leniax = ["assets/*.html", "assets/*.css", "assets/*.js"]
+
+[tool.uv]
+# Local non-editable installs must rebuild the wheel when a module changes.
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "leniax/*.py" }, { file = "leniax/assets/*" }]
+
+[tool.ruff]
+line-length = 160
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

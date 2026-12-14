@@ -1,4 +1,6 @@
 include examples/*.py
+include scripts/search.sh
+include makefile uv.lock
 
 include conf/*.yaml
 include conf/**/*.yaml

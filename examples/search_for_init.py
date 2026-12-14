@@ -28,11 +28,11 @@ absl_logging.set_verbosity(absl_logging.ERROR)
 # python examples/run.py render_params.world_size='[512, 512]' world_params.scale=4
 ###
 cdir = os.path.dirname(os.path.realpath(__file__))
-config_path = os.path.join(cdir, '..', 'conf', 'species', '2d', '1c-1k')
+config_path = os.path.join(cdir, '..', 'conf')
 config_name = "config_init_search"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def search(omegaConf: DictConfig) -> None:
     config = leniax_utils.get_container(omegaConf, config_path)
     leniax_utils.set_log_level(config)
@@ -56,8 +56,11 @@ def search(omegaConf: DictConfig) -> None:
     start_time = time.time()
     best, nb_init_done = leniax_helpers.search_for_init(rng_key, config, fft=True)
     # We truncate the best run up to its final interesting state
+    if not best['N']:
+        logging.info("No valid initial states found.")
+        return
     all_cells = best['all_cells'][:int(best['N']), 0]
-    stats_dict = {k: v.squeeze() for k, v in best['all_stats'].items()}
+    stats_dict = leniax_helpers.format_stats(best['all_stats'], len(all_cells))
     logging.info(f"Search: stop. {nb_init_done} initial state tested in {time.time() - start_time:.2f}.")
     logging.info(f"Search: best run length: {best['N']}")
 

@@ -41,7 +41,7 @@ def render_video(
         transparent_bg: Set to ``True`` to make the background transparent.
     """
     assert len(all_cells.shape) == 4  # [nb_iter, C, H, W]
-    if type(colormaps) != list:
+    if not isinstance(colormaps, list):
         colormaps = [colormaps]
     if prefix == '':
         prefix = 'beast'
@@ -111,61 +111,10 @@ def render_gif(video_fullpath):
     """
     output_fullpath = os.path.splitext(video_fullpath)[0] + '.gif'
 
-    probe = ffmpeg.probe(video_fullpath)
-    video_stream = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'), None)
-    width = int(video_stream['width'])
-
-    split = ffmpeg.input(video_fullpath).filter('scale', width, -1, flags='lanczos').filter('fps', fps=30).split()
+    split = ffmpeg.input(video_fullpath).filter('scale', 'iw', -1, flags='lanczos').filter('fps', fps=30).split()
 
     palette = split[0].filter('palettegen')
 
     ffmpeg_cmd = ffmpeg.filter([split[1], palette], 'paletteuse').output(output_fullpath).overwrite_output()
-
-    ffmpeg_cmd.run(quiet=True)
-
-
-def render_qd_search(output_fullpath, framerate=10):
-    r"""Render a video from QD vizualisation
-
-    .. code-block:: console
-
-        ffmpeg
-            -framerate $framerate -i '%4d-emitter_0.png'
-            -framerate $framerate -i '%4d-emitter_1.png'
-            -framerate $framerate -i '%4d-emitter_2.png'
-            -framerate $framerate -i '%4d-emitter_3.png'
-            -framerate $framerate -i '%4d-archive_ccdf.png'
-            -framerate $framerate -i '%4d-archive_heatmap.png'
-            -filter_complex "[0:v][1:v]hstack[h1];
-                [2:v][3:v]hstack[h2];
-                [4:v][5:v]hstack[h3];
-                [h1][h2]vstack[v1];
-                [v1][h3]vstack[o]"
-            -map "[o]"
-            \$output_fullpath.mp4
-
-    Args:
-        output_fullpath: Fullpath of the video file.
-        framerate: Frame rate of the video.
-    """
-    inputs = [
-        '%4d-emitter_0.png',
-        '%4d-emitter_1.png',
-        '%4d-emitter_2.png',
-        '%4d-emitter_3.png',
-        '%4d-archive_ccdf.png',
-        '%4d-archive_heatmap.png',
-    ]
-    ffmpeg_inputs = []
-    for i_str in inputs:
-        ffmpeg_inputs.append(ffmpeg.input(i_str, framerate=framerate))
-    h1 = ffmpeg.filter(ffmpeg_inputs[:2], 'hstack')
-    h2 = ffmpeg.filter(ffmpeg_inputs[2:4], 'hstack')
-    h3 = ffmpeg.filter(ffmpeg_inputs[4:6], 'hstack')
-    v1 = ffmpeg.filter([h1, h2], 'vstack')
-    v2 = ffmpeg.filter([v1, h3], 'vstack')
-    ffmpeg_cmd = v2.output(
-        output_fullpath, crf=20, preset='slower', movflags='faststart', pix_fmt='yuv420p'
-    ).overwrite_output()
 
     ffmpeg_cmd.run(quiet=True)

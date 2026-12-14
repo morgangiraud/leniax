@@ -1,115 +1,59 @@
-import os
-import pickle
+"""Re-evaluate full-length MAP-Elites winners on a density and speed grid."""
+
+from copy import deepcopy
+from pathlib import Path
+
 import matplotlib.pyplot as plt
-import jax
-import jax.numpy as jnp
-from typing import Dict, List
+import numpy as np
 
-from ribs.archives import ArchiveBase, GridArchive
+from leniax import helpers, qd
+from leniax.constant import NB_STATS_STEPS
+from leniax.map_elites import Elite, GridArchive
 
-from leniax import qd as leniax_qd
-from leniax import utils as leniax_utils
-from leniax import helpers as leniax_helpers
-from leniax.lenia import LeniaIndividual
 
-cdir = os.path.dirname(os.path.realpath(__file__))
-config_path = os.path.join(cdir, '..', 'conf')
-exp_dir = os.path.join(cdir, '..', 'experiments')
-final_filename = 'final.p'
+def analyze(path: Path, means: dict, deviations: dict) -> None:
+    archive = GridArchive.load(path)
+    config = deepcopy(archive.qd_config)
+    config['grid'] = {'shape': [10, 10], 'features_domain': [[0, 1], [0, 1]]}
+    config['phenotype'] = ['behaviours.mass_density', 'behaviours.mass_speed']
+    grid = GridArchive(config)
+    limit = config['run_params']['max_run_iter']
+    for elite in archive.elites.values():
+        if elite.fitness < limit or 'best_init_idxs' not in elite.metadata['algo']:
+            continue
+        candidate = deepcopy(elite.metadata)
+        key, starts = qd.replay_initial_states(candidate)
+        candidate['run_params']['init_cells'] = starts[candidate['algo']['best_init_idxs'][0]]
+        _, _, _, stats = helpers.init_and_run(key, candidate, stat_trunc=True)
+        if not stats['N']:
+            continue
+        for name, values in stats.items():
+            if name != 'N':
+                window = values[-NB_STATS_STEPS:]
+                means.setdefault(name, []).append(float(window.mean()))
+                deviations.setdefault(name, []).append(float(window.std()))
+        descriptors = [means['mass_density'][-1], means['mass_speed'][-1]]
+        grid.add(Elite(elite.solution, float(stats['N']), descriptors, elite.metadata))
+
+    grid.save(path.with_name('behaviour_final.json'))
 
 
 def run() -> None:
-    os.chdir(exp_dir)
+    directory = Path(__file__).resolve().parents[1] / 'experiments'
+    means, deviations = {}, {}
+    for path in sorted(directory.rglob('final.json')):
+        analyze(path, means, deviations)
+    if not means:
+        return
 
-    all_mean_stats: Dict[str, List] = {}
-    all_std_stats: Dict[str, List] = {}
-    grid_shape = [10, 10]
-    # grid_shape = [10, 10, 10]
-    mass_density_domain = [0, 1.]
-    mass_speed_domain = [0, 1.]
-    # mass_volume_domain = [0, 20.]
-    features_domain = [mass_density_domain, mass_speed_domain]
-    # features_domain = [mass_density_domain, mass_volume_domain, mass_speed_domain]
-    fitness_domain = [0, 1024]
-    subdirs = [x[0] for x in os.walk(exp_dir)]
-    for subdir in subdirs:
-        file_path = os.path.join(subdir, final_filename)
-        if os.path.isfile(file_path):
-            with open(file_path, "rb") as f:
-                grid = pickle.load(f)
-
-            if not isinstance(grid, ArchiveBase):
-                continue
-            if not hasattr(grid, '_metadata'):
-                continue
-        else:
-            continue
-
-        try:
-            qd_config = grid.qd_config
-        except Exception:
-            # backward compatibility
-            qd_config = grid.base_config
-
-        seed = qd_config['run_params']['seed']
-        rng_key = leniax_utils.seed_everything(seed)
-
-        fitness_threshold = qd_config['run_params']['max_run_iter']
-        real_bests = []
-        for idx in grid._occupied_indices:
-            if abs(grid._objective_values[idx]) >= fitness_threshold:
-                rng_key, subkey = jax.random.split(rng_key)
-                lenia = LeniaIndividual(grid._metadata[idx], subkey, grid._solutions[idx])
-                real_bests.append(lenia)
-
-        print(f"Found {len(real_bests)} beast in {file_path}")
-
-        behaviour_archive = GridArchive(grid_shape, features_domain)
-        solution_dim = 2  # genome
-        behaviour_archive.initialize(solution_dim)
-        behaviour_archive.qd_config = qd_config
-
-        for lenia in real_bests:
-            config = lenia.get_config()
-            _, _, _, stats_dict = leniax_helpers.init_and_run(config, with_jit=True)
-            for k, v in stats_dict.items():
-                if k == 'N':
-                    continue
-                if k not in all_mean_stats:
-                    all_mean_stats[k] = []
-                    all_std_stats[k] = []
-
-                all_mean_stats[k].append(stats_dict[k].squeeze()[-128:].mean())
-                all_std_stats[k].append(stats_dict[k].squeeze()[-128:].std())
-
-            behaviour = [
-                all_mean_stats['mass'][-1], all_mean_stats['mass_volume'][-1], all_mean_stats['mass_speed'][-1]
-            ]
-            behaviour_archive.add(lenia, 1024, behaviour, config)
-
-        print(len(behaviour_archive._occupied_indices))
-        leniax_qd.save_heatmap(behaviour_archive, fitness_domain, f"{subdir}/behaviour_archive_heatmap.png")
-        with open(f"{subdir}/behaviour_final.p", 'wb') as handle:
-            pickle.dump(behaviour_archive, handle, protocol=pickle.HIGHEST_PROTOCOL)
-
-    all_keys = list(all_mean_stats.keys())
-    fig, axs = plt.subplots(len(all_keys))
-    fig.set_size_inches(10, 10)
-    for i, k in enumerate(all_keys):
-        axs[i].set_title(k.capitalize() + '_mean')
-        axs[i].plot(all_mean_stats[k], jnp.zeros_like(jnp.array(all_mean_stats[k])), 'x')
-    plt.tight_layout()
-    fig.savefig(os.path.join(exp_dir, 'all_mean_stats.png'))
-    plt.close(fig)
-
-    fig, axs = plt.subplots(len(all_keys))
-    fig.set_size_inches(10, 10)
-    for i, k in enumerate(all_keys):
-        axs[i].set_title(k.capitalize() + '_std')
-        axs[i].plot(all_std_stats[k], jnp.zeros_like(jnp.array(all_mean_stats[k])), 'x')
-    plt.tight_layout()
-    fig.savefig(os.path.join(exp_dir, 'all_std_stats.png'))
-    plt.close(fig)
+    for suffix, stats in [('mean', means), ('std', deviations)]:
+        fig, axes = plt.subplots(len(stats), figsize=(10, 10), squeeze=False)
+        for ax, (name, values) in zip(axes[:, 0], stats.items()):
+            ax.set_title(f'{name} {suffix}')
+            ax.plot(values, np.zeros_like(values), 'x')
+        fig.tight_layout()
+        fig.savefig(directory / f'all_{suffix}_stats.png')
+        plt.close(fig)
 
 
 if __name__ == '__main__':

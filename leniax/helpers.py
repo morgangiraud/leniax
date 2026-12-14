@@ -35,14 +35,14 @@ cdir = os.path.dirname(os.path.realpath(__file__))
 def init(
     config: Dict,
     use_init_cells: bool = True,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, leniax_kernels.KernelMapping]:
     """Construct the initial state and metadata to run a simulation.
 
     Args:
         config: Leniax confguration
         use_init_cells: Set to ``True`` to use the ``init_cells`` configuration property.
-        fft: Set to ``True`` to use FFT optimization
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution
 
     Returns:
         A 3-tuple representing the initial state, Kernel and mapping data
@@ -129,11 +129,11 @@ def create_init_cells(
 
 
 def init_and_run(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     config: Dict,
     use_init_cells: bool = True,
     with_jit: bool = True,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
     stat_trunc: bool = False
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, Dict]:
     """Initialize and simulate a Lenia configuration
@@ -147,7 +147,7 @@ def init_and_run(
         config: Lenia configuration
         use_init_cells: Set to ``True`` to use the ``init_cells`` configuration property.
         with_jit: Set to ``True`` to use the jitted scan implementation
-        fft: Set to ``True`` to use FFT optimization
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution
         stat_trunc: Set to ``True`` to truncate run based on its statistics
 
     Returns:
@@ -179,14 +179,21 @@ def init_and_run(
         all_cells, all_fields, all_potentials, stats_dict = leniax_runner.run(
             rng_key, cells, K, gf_params, kernels_weight_per_channel, T, max_run_iter, R, update_fn, compute_stats_fn, stat_trunc
         )  # [nb_iter, nb_init, C, world_dims...]
-    stats_dict = {k: v.squeeze() for k, v in stats_dict.items()}
+    if stat_trunc:
+        if cells.shape[0] != 1:
+            raise ValueError("Truncation requires a single initialization")
+        end = int(stats_dict['N'].item())
+        all_cells, all_fields, all_potentials = all_cells[:end], all_fields[:end], all_potentials[:end]
 
-    if stat_trunc is True:
-        all_cells = all_cells[:int(stats_dict['N'])]  # [nb_iter, C, world_dims...]
-        all_fields = all_fields[:int(stats_dict['N'])]
-        all_potentials = all_potentials[:int(stats_dict['N'])]
+    return all_cells, all_fields, all_potentials, format_stats(stats_dict, len(all_cells))
 
-    return all_cells, all_fields, all_potentials, stats_dict
+
+def format_stats(stats: Dict, frames: int) -> Dict:
+    """Align statistic histories with the returned cells, preserving even a single time step."""
+    return {
+        k: v.squeeze() if k == 'N' else v[:frames].squeeze(axis=tuple(i for i in range(1, v.ndim) if v.shape[i] == 1))
+        for k, v in stats.items()
+    }
 
 
 def multi_init_and_run(rng_key, main_config, configs, use_init_cells, fft):
@@ -239,11 +246,11 @@ def multi_init_and_run(rng_key, main_config, configs, use_init_cells, fft):
 
 
 def search_for_mutation(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     config: Dict,
     nb_scale_for_stability: int = 1,
     use_init_cells: bool = True,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
     mutation_rate: float = 1e-5,
 ) -> Tuple[Dict, int]:
     """Search for a stable mutation
@@ -252,7 +259,7 @@ def search_for_mutation(
         rng_key: JAX PRNG key.
         config: Lenia configuration.
         use_init_cells: Set to ``True`` to use the ``init_cells`` configuration property.
-        fft: Set to ``True`` to use FFT optimization.
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution.
         nb_scale_for_stability: Number of time the configuration will be scaled and tested.
         mutation_rate: Mutation rate.
 
@@ -268,7 +275,9 @@ def search_for_mutation(
     max_run_iter = run_params['max_run_iter']
 
     best_run = {}
-    current_max = 0
+    if nb_mut_search < 1 or nb_scale_for_stability < 1:
+        raise ValueError("Mutation attempts and scale count must be positive")
+    current_max = -1
     nb_genes = len(config['genotype'])
     rng_key, *subkeys = jax.random.split(rng_key, nb_mut_search * nb_genes + 1)
     for i in range(nb_mut_search):
@@ -313,20 +322,20 @@ def search_for_mutation(
         if total_iter_done >= max_run_iter * nb_scale_for_stability:
             break
 
-    return best_run, i
+    return best_run, i + 1
 
 
 def search_for_init(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     config: Dict,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
 ) -> Tuple[Dict, int]:
     """Search for a stable initial state
 
     Args:
         rng_key: JAX PRNG key.
         config: Lenia configuration.
-        fft: Set to ``True`` to use FFT optimization.
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution.
 
     Returns:
         A 2-tuple of a dictionnary with the best run data and
@@ -348,6 +357,8 @@ def search_for_init(
     nb_init_search = run_params['nb_init_search']
     max_run_iter = run_params['max_run_iter']
 
+    if nb_init_search < 1:
+        raise ValueError("At least one initialization is required")
     init_slug = config['algo']['init_slug']
 
     K, mapping = leniax_kernels.get_kernels_and_mapping(kernels_params, world_size, nb_channels, R, fft)
@@ -366,7 +377,7 @@ def search_for_init(
     all_cells0_jnp = jnp.array(all_cells0_l, dtype=jnp.float32)
 
     best_run = {}
-    current_max = 0
+    current_max = -1
     subkeys = jax.random.split(rng_key, nb_init_search)
     for i in range(nb_init_search):
         all_cells, _, _, all_stats = leniax_runner.run_scan(
@@ -384,7 +395,7 @@ def search_for_init(
         # https://jax.readthedocs.io/en/latest/async_dispatch.html
         all_stats['N'].block_until_ready()
 
-        nb_iter_done = all_stats['N']
+        nb_iter_done = int(all_stats['N'][0])
         if current_max < nb_iter_done:
             current_max = nb_iter_done
             best_run = {"N": nb_iter_done, "all_cells": all_cells, "all_stats": all_stats}
@@ -392,7 +403,7 @@ def search_for_init(
         if nb_iter_done >= max_run_iter:
             break
 
-    return best_run, i
+    return best_run, i + 1
 
 
 ###
@@ -403,7 +414,7 @@ def build_update_fn(
     mapping: leniax_kernels.KernelMapping,
     get_state_fn_slug: str = 'v1',
     average_weight: bool = True,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
 ) -> Callable:
     """Construct an Leniax update function
 
@@ -413,7 +424,7 @@ def build_update_fn(
         kernel_shape: Kernel shape.
         mapping: Mapping data.
         get_state_fn_slug: Which version of Lenia should be run
-        fft: Set to ``True`` to use FFT optimization
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution
 
     Returns:
         A Leniax update function
@@ -430,7 +441,7 @@ def build_update_fn(
 def build_get_potential_fn(
     kernel_shape: Tuple[int, ...],
     true_channels: Optional[List[bool]] = None,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
     channel_first: bool = True,
 ) -> Callable:
     """Construct an Leniax potential function
@@ -440,7 +451,7 @@ def build_get_potential_fn(
     Args:
         kernel_shape: Kernel shape.
         true_channels: Boolean array indicating the true potential channels
-        fft: Set to ``True`` to use FFT optimization
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution
 
     Returns:
         A Leniax potential function
@@ -455,9 +466,10 @@ def build_get_potential_fn(
     else:
         tc_indices = None
 
-    if fft is True:
+    if fft:
         return functools.partial(
             leniax_core.get_potential_fft,
+            real_fft=fft == 'real',
             tc_indices=tc_indices,
             channel_first=channel_first,
         )
@@ -690,8 +702,8 @@ def plot_kernels(save_dir: str, config: Dict):
     # We assume the kernel has the same size on all dimensions
     K_size = Ks.shape[-1]
     K_mid = K_size // 2
-    vmax = Ks.max()
-    vmin = Ks.min()
+    vmax = float(Ks.max())
+    vmin = float(Ks.min())
     fullpath = f"{save_dir}/Ks.png"
     if len(Ks.shape) == 3:
         # 2D kernels
@@ -706,12 +718,12 @@ def plot_kernels(save_dir: str, config: Dict):
             K_to_plot[K_mid:] = 0
             K_to_plot[:, :, K_mid:] = 0
 
-            colors = plt.get_cmap('viridis')(Ks[i] / vmax)
+            colors = np.asarray(plt.get_cmap('viridis')(Ks[i] / vmax))
             colors[:, :, :, 3] = 0.5
 
             axes.append(fig.add_subplot(rows, cols, i + 1, projection='3d'))
             axes[-1].title.set_text(f"kernel K{i}")
-            axes[-1].voxels(K_to_plot, facecolors=colors)
+            axes[-1].voxels(K_to_plot, facecolors=colors)  # type: ignore[attr-defined]
     else:
         raise ValueError('We do not support plotting kernels containing more than 3 dimensions')
     plt.tight_layout()

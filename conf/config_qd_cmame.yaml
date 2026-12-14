@@ -2,6 +2,8 @@ defaults:
   - world_params: default
   - render_params: default
   - run_params: default
+  - other: qd
+  - _self_
 
 world_params:
   get_state_fn_slug: 'v1'
@@ -46,15 +48,12 @@ grid:
   shape: [16, 16]
   
 algo:
-  # Generic
+  algorithm: cma_me
   budget: 4096
-  batch_size: 4
+  batch_size: 16
   sampling_domain:
     - 0.
     - 1.
-  # cmaes
-  mut_sigma0: 0.01
+  # Initial CMA step size and Gaussian mutation scale
   sigma0: 0.15
-
-other:
-  render_bests: True
+  mut_sigma0: 0.01

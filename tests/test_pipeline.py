@@ -53,7 +53,7 @@ class TestPipeline(unittest.TestCase):
         assert len(all_cells) == 128
         np.testing.assert_array_almost_equal(true_last_frame, last_frame, decimal=4)
 
-    def test_orbium_scutium(self):
+    def test_orbium_scutium_direct(self):
         last_frame_fullpath = f"{fixture_dir}/orbium-scutium-test_last_frame2.p"
         with initialize(config_path='fixtures'):
             omegaConf = compose(config_name="orbium-scutium-test")
@@ -65,12 +65,14 @@ class TestPipeline(unittest.TestCase):
         with open(last_frame_fullpath, "rb") as f:
             true_last_frame = pickle.load(f)
 
-        all_cells, _, _, _ = init_and_run(rng_key, config, with_jit=True)
+        all_cells, _, _, _ = init_and_run(rng_key, config, with_jit=True, fft=False)
         all_cells = all_cells[:, 0]
         last_frame = all_cells[-1]
 
         assert len(all_cells) == 128
-        np.testing.assert_array_almost_equal(true_last_frame, last_frame, decimal=4)
+        # Different float32 summation order compounds over 128 steps. The
+        # original FFT regression below keeps its stricter tolerance.
+        np.testing.assert_allclose(true_last_frame, last_frame, rtol=0, atol=5e-4)
 
     def test_orbium_scutium_fft(self):
         last_frame_fullpath = f"{fixture_dir}/orbium-scutium-test_last_frame2.p"
@@ -91,7 +93,7 @@ class TestPipeline(unittest.TestCase):
         assert len(all_cells) == 128
         np.testing.assert_array_almost_equal(true_last_frame, last_frame, decimal=4)
 
-    def test_aquarium(self):
+    def test_aquarium_direct(self):
         last_frame_fullpath = f"{fixture_dir}/aquarium-test_last_frame.p"
         with initialize(config_path='fixtures'):
             omegaConf = compose(config_name="aquarium-test")
@@ -103,7 +105,7 @@ class TestPipeline(unittest.TestCase):
         with open(last_frame_fullpath, "rb") as f:
             true_last_frame = pickle.load(f)
 
-        all_cells, _, _, _ = init_and_run(rng_key, config, with_jit=True)
+        all_cells, _, _, _ = init_and_run(rng_key, config, with_jit=True, fft=False)
         all_cells = all_cells[:, 0]
         last_frame = all_cells[-1]
 

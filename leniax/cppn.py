@@ -8,8 +8,7 @@ import numpy as np
 import jax.numpy as jnp
 from jax import random, jit
 from jax.nn.initializers import glorot_normal
-from jax.experimental import stax, optimizers
-from jax._src.nn.initializers import _compute_fans
+from jax.example_libraries import stax, optimizers
 
 from .utils import get_image
 
@@ -56,8 +55,7 @@ def Sigmoid():
 ###
 def siren_init(omega=30, in_axis=-2, out_axis=-1, dtype=jnp.float32):
     def init(key, shape, dtype=dtype):
-        shape = jax.core.as_named_shape(shape)
-        fan_in, fan_out = _compute_fans(shape, in_axis, out_axis)
+        fan_in = shape[in_axis]
         variance = jnp.sqrt(6 / fan_in) / omega
         return random.uniform(key, shape, dtype, minval=-variance, maxval=variance)
 
@@ -66,8 +64,7 @@ def siren_init(omega=30, in_axis=-2, out_axis=-1, dtype=jnp.float32):
 
 def siren_init_first(in_axis=-2, out_axis=-1, dtype=jnp.float32):
     def init(key, shape, dtype=dtype):
-        shape = jax.core.as_named_shape(shape)
-        fan_in, fan_out = _compute_fans(shape, in_axis, out_axis)
+        fan_in = shape[in_axis]
         variance = 1 / fan_in
         return random.uniform(key, shape, dtype, minval=-variance, maxval=variance)
 
@@ -77,10 +74,9 @@ def siren_init_first(in_axis=-2, out_axis=-1, dtype=jnp.float32):
 def bias_uniform(in_axis=-2, out_axis=-1, dtype=jnp.float32):
     # this is what Pytorch default Linear uses.
     def init(key, shape, dtype=dtype):
-        shape = jax.core.as_named_shape(shape)
-        fan_in, fan_out = _compute_fans(shape, in_axis, out_axis)
+        fan_in = shape[in_axis]
         variance = jnp.sqrt(1 / fan_in)
-        return random.uniform(key, (int(fan_out), ), dtype, minval=-variance, maxval=variance)
+        return random.uniform(key, (shape[out_axis], ), dtype, minval=-variance, maxval=variance)
 
     return init
 
@@ -205,8 +201,8 @@ if __name__ == '__main__':
     mesh = np.meshgrid(i, j, indexing="ij")
     xy = np.stack(mesh, axis=-1).reshape(-1, 2)
 
-    with open(os.path.join(tmp_dir, 'cells.p'), 'rb') as f:
-        cells = np.load(f)
+    with open(os.path.join(tmp_dir, 'cells.p'), 'rb') as source:
+        cells = np.load(source)
         target_cell = cells[200].reshape(-1, 1)
 
     data = {"input": xy, "output": target_cell}

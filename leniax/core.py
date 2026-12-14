@@ -7,12 +7,12 @@ from jax import lax, jit
 import jax.numpy as jnp
 from typing import Callable, Tuple, Optional
 
-GetStateCallableType = Callable[[jax.random.KeyArray, jnp.ndarray, jnp.ndarray, jnp.ndarray], jnp.ndarray]
+GetStateCallableType = Callable[[jax.Array, jnp.ndarray, jnp.ndarray, jnp.ndarray], jnp.ndarray]
 
 
 @functools.partial(jit, static_argnums=(6, 7, 8))
 def update(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     state: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -49,22 +49,23 @@ def update(
     return state, field, potential
 
 
-@functools.partial(jit, static_argnums=(2, 3))
+@functools.partial(jit, static_argnums=(2, 3, 4))
 def get_potential_fft(
     state: jnp.ndarray,
     K: jnp.ndarray,
     tc_indices: Optional[Tuple] = None,
     channel_first: bool = True,
+    real_fft: bool = False,
 ) -> jnp.ndarray:
-    """Compute the potential using FFT
-
-    The first dimension of cells and K is the vmap dimension
+    """Compute circular convolution using Fourier-transformed kernels.
 
     Args:
         state: cells state ``[N, nb_channels, world_dims...]``
         K: Kernels ``[1, nb_channels, max_k_per_channel, world_dims...]``
+            or ``[1, world_dims..., nb_channels, max_k_per_channel]`` for channels last
         tc_indices: Optional ``1-dim`` array channels indices to keep
         channel_first: see ``https://jax.readthedocs.io/en/latest/_autosummary/jax.lax.conv_general_dilated.html``
+        real_fft: Use a kernel with only the nonnegative frequencies on the final spatial axis.
 
     Returns:
         An array containing the potential
@@ -73,18 +74,29 @@ def get_potential_fft(
     channel_dim = dim_numbers.lhs_spec[1]
     C = state.shape[channel_dim]
 
-    if channel_first is True:
-        world_dims = tuple(range(-1, -len(state.shape) + 1, -1))
+    # Adding a kernel axis changes the rank between transforms. Count spatial
+    # axes from the end for NCHW and from the start for NHWC.
+    if channel_first:
+        world_dims = tuple(range(-1, 1 - state.ndim, -1))
     else:
-        world_dims = tuple(range(-2, -len(state.shape), -1))
+        world_dims = tuple(range(state.ndim - 2, 0, -1))
 
-    fft_cells = jnp.fft.fftn(state, axes=world_dims)
+    if real_fft:
+        world_dims = world_dims[::-1]
+        fft_cells = jnp.fft.rfftn(state, axes=world_dims)
+    else:
+        fft_cells = jnp.fft.fftn(state, axes=world_dims)
     if channel_first is True:
         fft_cells = fft_cells[:, :, jnp.newaxis]  # [N, nb_channels, 1, world_dims...]
     else:
         fft_cells = fft_cells[..., jnp.newaxis]  # [N, world_dims..., nb_channels, 1]
     fft_out = fft_cells * K
-    conv_out = jnp.real(jnp.fft.ifftn(fft_out, axes=world_dims))
+    if real_fft:
+        # The packed spectrum cannot distinguish odd and even input lengths.
+        shape = tuple(state.shape[axis] for axis in world_dims)
+        conv_out = jnp.fft.irfftn(fft_out, s=shape, axes=world_dims)
+    else:
+        conv_out = jnp.real(jnp.fft.ifftn(fft_out, axes=world_dims))
 
     if channel_first is True:
         max_k_per_channel = K.shape[2]
@@ -110,9 +122,10 @@ def get_potential(
     tc_indices: Optional[Tuple] = None,
     channel_first: bool = True,
 ) -> jnp.ndarray:
-    """Compute the potential using lax.conv_general_dilated
+    """Cross-correlate cells with spatial filters on a periodic grid.
 
-    The first dimension of cells and K is the vmap dimension
+    ``get_kernels_and_mapping`` reverses configured filters to implement
+    convolution. Directly supplied trainable weights keep JAX's orientation.
 
     Args:
         state: cells state ``[N, nb_channels, world_dims...]``
@@ -132,7 +145,7 @@ def get_potential(
     conv_out_reshaped = lax.conv_general_dilated(
         padded_state,
         K,
-        (1, 1),
+        (1,) * (state.ndim - 2),
         'VALID',
         feature_group_count=C,
         dimension_numbers=dim_numbers,
@@ -237,13 +250,13 @@ def weighted_mean(fields: jnp.ndarray, weights: jnp.ndarray) -> jnp.ndarray:
         The normalized field
     """
     fields_out = weighted_sum(fields, weights)
-    fields_normalized = fields_out / weights.sum(axis=1)[jnp.newaxis, :, jnp.newaxis, jnp.newaxis]
+    fields_normalized = fields_out / weights.sum(axis=1).reshape((1, -1) + (1,) * (fields.ndim - 2))
 
     return fields_normalized
 
 
 def get_state(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     state: jnp.ndarray,
     field: jnp.ndarray,
     dt: jnp.ndarray,
@@ -273,7 +286,7 @@ def get_state(
 
 
 def get_state_v2(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     state: jnp.ndarray,
     field: jnp.ndarray,
     dt: jnp.ndarray,
@@ -298,7 +311,7 @@ def get_state_v2(
 
 
 def get_state_simple(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     state: jnp.ndarray,
     field: jnp.ndarray,
     dt: jnp.ndarray,

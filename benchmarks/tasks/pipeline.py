@@ -1,9 +1,7 @@
 import jax
 import jax.numpy as jnp
 import math
-import optax
 import flax.linen as nn
-from flax.training import train_state
 from typing import Tuple, Callable
 
 from leniax.runner import make_pipeline_fn
@@ -48,7 +46,7 @@ class BenchModel(nn.Module):
         return new_cells_state, potential, field
 
 
-def make_run_fn(rng_key, config, multiplier):
+def make_run_fn(rng_key, config, multiplier, jit_rng=False):
     config['bench']['nb_k'] *= multiplier
     config['world_params']['R'] = int(config['world_params']['R'] * math.log(multiplier + 2))
     config['world_params']['nb_channels'] *= multiplier
@@ -75,23 +73,16 @@ def make_run_fn(rng_key, config, multiplier):
     )
     rng_key, subkey = jax.random.split(rng_key)
     variables = m.init(rng_key, subkey, jnp.ones(cells_shape))
-    vars, params = variables.pop('params')
-    del variables  # Delete variables to avoid wasting resources
+    params = variables["params"]
+    state = {key: value for key, value in variables.items() if key != "params"}
+    pipeline_fn = make_pipeline_fn(max_iter, 1 / T, m.apply, all_states_loss_fn, keep_all_timesteps=False)
+    jax.block_until_ready((variables, init_cells, targets))
 
-    t_state = train_state.TrainState.create(
-        apply_fn=m.apply,
-        params=params,
-        tx=optax.adamw(learning_rate=1e-3),
-    )
-
-    pipeline_fn = make_pipeline_fn(
-        max_iter, 1 / T, t_state.apply_fn, all_states_loss_fn, keep_intermediary_data=False, keep_all_timesteps=False
-    )
-
-    def bench_fn():
-        subkeys = jax.random.split(rng_key)
-        loss, _ = pipeline_fn(subkeys[0], t_state.params, vars, init_cells, targets)
-        loss.block_until_ready()
+    def evaluate(key, params, state, init_cells, targets):
+        subkey, _ = jax.random.split(key)
+        loss, _ = pipeline_fn(subkey, params, state, init_cells, targets)
         return loss
 
-    return bench_fn
+    if jit_rng:
+        evaluate = jax.jit(evaluate)
+    return lambda: evaluate(rng_key, params, state, init_cells, targets)

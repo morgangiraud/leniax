@@ -10,17 +10,11 @@ Usage:
     ``python examples/run.py -cn config_name -cp config_path``
 """
 import os
-import math
 import pickle
 import logging
 from absl import logging as absl_logging
 from omegaconf import DictConfig
 import hydra
-import jax.numpy as jnp
-
-from ribs.archives import GridArchive, CVTArchive
-from ribs.emitters import GaussianEmitter, ImprovementEmitter, OptimizingEmitter, RandomDirectionEmitter
-from ribs.optimizers import Optimizer
 
 from leniax import qd as leniax_qd
 from leniax import utils as leniax_utils
@@ -57,42 +51,8 @@ def run(omegaConf: DictConfig) -> None:
     # In QD algorithm we maintain an archive of solutions which we iteratively improve
     # So first, we have to define the archive
     fitness_domain = (0, config['run_params']['max_run_iter'])
-    features_domain = config['grid']['features_domain']
-    grid_shape = config['grid']['shape']
-    assert len(grid_shape) == len(features_domain)
-    if True:
-        archive = GridArchive(grid_shape, features_domain, seed=seed)
-    else:
-        bins = math.prod(grid_shape)
-        archive = CVTArchive(bins, features_domain, seed=seed, use_kd_tree=True)
-    archive.qd_config = config
-
-    # Then, we define the emitters. Emitters represent different strategy to sample
-    # new candidate solutions.
-    genotype_dims = len(config['genotype'])
-    sampling_domain = config['algo']['sampling_domain']
-    sampling_bounds = [sampling_domain for _ in range(genotype_dims)]
-    initial_model = jnp.array([bounds[0] + 0.5 * (bounds[1] - bounds[0])
-                               for bounds in sampling_bounds])  # start the CMA-ES algorithm
-    batch_size = config['algo']['batch_size']
-    mut_sigma0 = config['algo']['mut_sigma0']
-    sigma0 = config['algo']['sigma0']
-    emitters = [
-        GaussianEmitter(
-            archive, initial_model.flatten(), mut_sigma0, batch_size=batch_size, seed=seed + 1, bounds=sampling_bounds
-        ),
-        OptimizingEmitter(
-            archive, initial_model.flatten(), sigma0, batch_size=batch_size, seed=seed + 2, bounds=sampling_bounds
-        ),
-        RandomDirectionEmitter(
-            archive, initial_model.flatten(), sigma0, batch_size=batch_size, seed=seed + 3, bounds=sampling_bounds
-        ),
-        ImprovementEmitter(
-            archive, initial_model.flatten(), sigma0, batch_size=batch_size, seed=seed + 4, bounds=sampling_bounds
-        )
-    ]
-    # We setup the QD optimizer
-    optimizer = Optimizer(archive, emitters)
+    optimizer = leniax_qd.build_optimizer(config)
+    archive = optimizer.archive
     # And build the evaluation function
     eval_fn = leniax_qd.build_eval_lenia_config_mem_optimized_fn(config)
 

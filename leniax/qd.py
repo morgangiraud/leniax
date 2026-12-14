@@ -17,6 +17,7 @@ import numpy as np
 from ribs.archives import ArchiveBase
 from ribs.archives import GridArchive, CVTArchive
 from ribs.visualize import grid_archive_heatmap, cvt_archive_heatmap
+from ribs.emitters import GaussianEmitter, ImprovementEmitter, OptimizingEmitter, RandomDirectionEmitter
 from ribs.optimizers import Optimizer
 
 from . import utils as leniax_utils
@@ -192,6 +193,28 @@ def update_individuals(
             ind.features = [leniax_utils.get_param(config, key) for key in ind.qd_config['phenotype']]
 
     return inds
+
+
+def build_optimizer(config: Dict) -> Optimizer:
+    """Share the seeded CMA-ME population and archive between search and benchmarks."""
+    seed = config['run_params']['seed']
+    grid = config['grid']
+    archive = GridArchive(grid['shape'], grid['features_domain'], seed=seed)
+    archive.qd_config = config
+
+    algo = config['algo']
+    bounds = [algo['sampling_domain'] for _ in config['genotype']]
+    initial = jnp.array([low + 0.5 * (high - low) for low, high in bounds])
+    emitters = [
+        emitter(archive, initial, sigma, batch_size=algo['batch_size'], seed=seed + offset, bounds=bounds)
+        for offset, (emitter, sigma) in enumerate([
+            (GaussianEmitter, algo['mut_sigma0']),
+            (OptimizingEmitter, algo['sigma0']),
+            (RandomDirectionEmitter, algo['sigma0']),
+            (ImprovementEmitter, algo['sigma0']),
+        ], start=1)
+    ]
+    return Optimizer(archive, emitters)
 
 
 def run_qd_search(

@@ -1,9 +1,11 @@
 import math
 from dataclasses import dataclass
-from typing import List, Dict, Tuple, Callable, Optional
+from typing import List, Dict, Tuple, Callable, Literal, Optional
 import jax.numpy as jnp
 
 from .kernel_functions import register as kf_register
+
+FFTMode = bool | Literal['real']
 
 
 @dataclass()
@@ -73,39 +75,10 @@ def _pad_centered(kernel: jnp.ndarray, spatial_shape: Tuple[int, ...]) -> jnp.nd
     return jnp.pad(kernel, padding)
 
 
-def get_kernels_and_mapping(
-    kernels_params: List,
-    world_size: List[int],
-    nb_channels: int,
-    R: float,
-    fft: bool = True,
-) -> Tuple[jnp.ndarray, KernelMapping]:
-    """Construct the kernel array and the associated mapping.
-
-    Both backends compute circular convolution with kernel origin at
-    ``size // 2`` on each axis. The returned arrays are backend-specific.
-    Spatial kernels are reversed for JAX's cross-correlation primitive.
-
-    Args:
-        kernels_params: Kernels parameters.
-        world_size: World size.
-        nb_channels: Number of channels.
-        R: World radius.
-        fft: Set to ``True`` to compute a FFT kernel.
-    """
-    kernels_list = []
-    mapping = KernelMapping(nb_channels, len(kernels_params))
-    # Group filters by input channel without reordering the caller's configuration.
-    for kernel_idx, param in enumerate(sorted(kernels_params, key=lambda d: d['c_in'])):
-        kernel_fn = register[param['k_slug']]
-        k = kernel_fn(R, param['k_params'], param['kf_slug'], param['kf_params'])
-        if k.ndim != len(world_size) + 1 or k.shape[0] != 1:
-            raise ValueError(f"Expected a single-channel kernel for grid {world_size}, got shape {k.shape}")
-        if not fft and kernel_fn is circle_2d:
-            # The outer row and column at -radius are zero by construction.
-            k = k[:, 1:, 1:]
-        kernels_list.append(k)
-
+def build_mapping(ordered: List, nb_channels: int) -> KernelMapping:
+    """Map filters in input-channel order, including growth and output weights."""
+    mapping = KernelMapping(nb_channels, len(ordered))
+    for kernel_idx, param in enumerate(ordered):
         channel_in = param["c_in"]
         mapping.cin_kernels[channel_in].append(kernel_idx)
         mapping.cin_gfs[channel_in].append(param["gf_slug"])
@@ -115,6 +88,43 @@ def get_kernels_and_mapping(
 
         channel_out = param["c_out"]
         mapping.kernels_weight_per_channel[channel_out][kernel_idx] = param["h"]
+    return mapping
+
+
+def get_kernels_and_mapping(
+    kernels_params: List,
+    world_size: List[int],
+    nb_channels: int,
+    R: float,
+    fft: FFTMode = True,
+) -> Tuple[jnp.ndarray, KernelMapping]:
+    """Construct the kernel array and the associated mapping.
+
+    All backends compute circular convolution with kernel origin at
+    ``size // 2`` on each axis. The returned arrays are backend-specific.
+    Spatial kernels are reversed for JAX's cross-correlation primitive.
+
+    Args:
+        kernels_params: Kernels parameters.
+        world_size: World size.
+        nb_channels: Number of channels.
+        R: World radius.
+        fft: Use ``True`` for full FFT, ``'real'`` for half spectra or ``False`` for spatial filters.
+    """
+    if fft not in (True, False, 'real'):
+        raise ValueError(f"Unknown FFT mode {fft!r}")
+    kernels_list = []
+    ordered = sorted(kernels_params, key=lambda p: p['c_in'])
+    mapping = build_mapping(ordered, nb_channels)
+    for param in ordered:
+        kernel_fn = register[param['k_slug']]
+        k = kernel_fn(R, param['k_params'], param['kf_slug'], param['kf_params'])
+        if k.ndim != len(world_size) + 1 or k.shape[0] != 1:
+            raise ValueError(f"Expected a single-channel kernel for grid {world_size}, got shape {k.shape}")
+        if not fft and kernel_fn is circle_2d:
+            # The outer row and column at -radius are zero by construction.
+            k = k[:, 1:, 1:]
+        kernels_list.append(k)
 
     axes = tuple(range(-1, -len(world_size) - 1, -1))
     if fft:
@@ -148,10 +158,11 @@ def get_kernels_and_mapping(
         kernels_per_channel.append(K_tmp)
     mapping.true_channels = None if all(true_channels) else true_channels
 
-    if fft is True:
+    if fft:
         K = jnp.stack(kernels_per_channel)[jnp.newaxis, :, :, 0, ...]  # [1, nb_channels, max_k_per_channel, H, W]
         K = jnp.fft.ifftshift(K, axes=axes)
-        K = jnp.fft.fftn(K, axes=axes)
+        # Keep the legacy transform order for reproducibility. Real FFT packs the last spatial axis.
+        K = jnp.fft.rfftn(K, axes=axes[::-1]) if fft == 'real' else jnp.fft.fftn(K, axes=axes)
         assert K.shape[0] == 1
         assert K.shape[1] == nb_channels
         assert K.shape[2] == max_k_per_channel

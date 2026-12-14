@@ -1,3 +1,7 @@
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import jax
 import numpy as np
 import pytest
 
@@ -33,6 +37,58 @@ def test_repeated_output_mismatch_is_an_error():
         utilities.measure(lambda: next(results), repetitions=1)
 
 
+def test_environment_reports_each_selected_device():
+    first = SimpleNamespace(platform="gpu", device_kind="test", id=2, memory_stats=lambda: {"peak_bytes_in_use": 123})
+    second = SimpleNamespace(platform="gpu", device_kind="test", id=4, memory_stats=lambda: None)
+    report = utilities.environment(first, second)
+    assert report["device_count"] == 2
+    assert report["peak_device_bytes"] == 123  # Preserve the first-device field for older consumers.
+    assert report["devices"] == [
+        {"id": 2, "kind": "test", "peak_device_bytes": 123},
+        {"id": 4, "kind": "test", "peak_device_bytes": None},
+    ]
+
+
+def test_search_profile_runs_an_extra_untimed_evaluation(monkeypatch, tmp_path, capsys):
+    import json
+
+    calls = []
+
+    @contextmanager
+    def trace(path):
+        calls.append(path)
+        yield
+
+    def build(config, **kwargs):
+        assert kwargs["fft"] == "real"
+        assert kwargs["chunk_size"] == 1
+        assert kwargs["devices"] == (jax.devices("cpu")[0],)
+        assert not kwargs.get("staged", False)
+
+        def evaluate(batch):
+            calls.append(kwargs.get("workers", 1))
+            for ind in batch:
+                ind.fitness = 3
+                ind.features = [0.3, 0.9]
+                ind.set_init_props(ind.rng_key, [0])
+            return batch
+
+        return evaluate
+
+    monkeypatch.setattr(jax.profiler, "trace", trace)
+    monkeypatch.setattr(search.qd, "build_eval_lenia_config_mem_optimized_fn", build)
+    monkeypatch.setattr("sys.argv", [
+        "benchmarks.search", "--workers", "2", "--chunk-size", "1", "--real-fft",
+        "--profile-dir", str(tmp_path), "--repetitions", "1", "--starts", "3", "--generation", "2", "--staged",
+    ])
+    search.main()
+    report = json.loads(capsys.readouterr().out)
+    # A full reference generation, first and warm evaluations, then a separate traced evaluation.
+    assert calls == [1, 2, 2, str(tmp_path), 2]
+    assert len(report["timing"]["warm_seconds"]) == 1
+    assert report["starts_per_second"] == pytest.approx(3 * report["candidates_per_second"])
+
+
 @pytest.mark.parametrize("actual", [np.ones((1, 2)), np.array([1, np.nan])])
 def test_consistency_rejects_broadcasts_and_nan(actual):
     with pytest.raises(AssertionError):
@@ -52,6 +108,11 @@ def test_search_comparison_requires_same_work_and_results():
         "winners": [[0, 2]],
     }
     assert search.compare(baseline, {**baseline, "timing": {"median_seconds": 3.0}}) == 2
+    environment = {**baseline["environment"], "device_count": 2, "devices": [{"kind": "cpu"}, {"kind": "cpu"}]}
+    assert search.compare(baseline, {**baseline, "environment": environment}) == 1
+    environment["devices"][1]["kind"] = "other"
+    with pytest.raises(ValueError, match="mixed device kinds"):
+        search.compare(baseline, {**baseline, "environment": environment})
     with pytest.raises(ValueError):
         search.compare(baseline, {**baseline, "workload": {"seed": 2}})
     # Untagged reports are from the original CMA-ME benchmark.

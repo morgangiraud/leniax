@@ -11,6 +11,7 @@ import jax.numpy as jnp
 from typing import Callable, Dict, Tuple
 
 from . import statistics as leniax_stat
+from .constant import NB_STATS_STEPS
 
 
 def run(
@@ -227,6 +228,52 @@ def run_scan_mem_optimized_pmap(
     return stats, final_cells
 
 
+def build_run_until_failure(
+    update_fn: Callable, compute_stats_fn: Callable, max_steps: int, descriptors: Tuple[str, ...]
+) -> Callable:
+    """Compile one deterministic start for independent CPU scheduling.
+
+    The initial state is [C, spatial...]. Stop before counting the first
+    invalid frame. Only the most recent valid descriptor window is retained.
+    """
+    width = min(max_steps, NB_STATS_STEPS)
+
+    @jit
+    def simulate(cells, kernel, params, weights, T):
+        initial = _get_init_carry(cells[None], kernel, params, weights, T)
+        zeros = jnp.zeros((1, cells.shape[0]), dtype=cells.dtype)
+        rules = leniax_stat.init_heuristics(zeros[:, 0], zeros)
+        history = jnp.zeros((width, len(descriptors)), dtype=cells.dtype)
+
+        def active(carry):
+            _, rules, _, count = carry
+            return (count < max_steps) & rules['should_continue'][0]
+
+        def step(carry):
+            state, rules, history, count = carry
+            # The built-in deterministic rules ignore the random key.
+            state, frame = _scan_fn(state, None, update_fn, compute_stats_fn)
+            stats = frame['stats']
+            # Seed the two frame-dependent fields from this same pre-update
+            # frame, avoiding a separate copy of the simulation in the graph.
+            for key, name in (('init_channel_mass', 'channel_mass'), ('previous_mass', 'mass')):
+                rules[key] = jnp.where(count == 0, stats[name], rules[key])
+            rules, valid = leniax_stat.step_heuristics(rules, stats)
+            if descriptors:
+                values = jnp.stack([stats[name].mean() for name in descriptors])
+                slot = count % width
+                values = jnp.where(valid[0], values, history[slot])
+                history = lax.dynamic_update_index_in_dim(history, values, slot, axis=0)
+            return state, rules, history, count + valid[0]
+
+        _, _, history, count = lax.while_loop(active, step, (initial, rules, history, jnp.int32(0)))
+        # Sum in chronological order, including only zeros for unused slots.
+        indices = (jnp.maximum(0, count - width) + jnp.arange(width)) % width
+        return count, history[indices].sum(axis=0) / jnp.clip(count, 1, width)
+
+    return simulate
+
+
 def _get_init_carry(
     cells0: jnp.ndarray,
     K: jnp.ndarray,
@@ -253,7 +300,7 @@ def _get_init_carry(
 
 def _scan_fn(
     carry: Dict,
-    x_rng_key: jnp.ndarray,
+    x_rng_key: jnp.ndarray | None,
     update_fn: Callable,
     compute_stats_fn: Callable,
     keep_intermediary_data: bool = False,

@@ -16,6 +16,32 @@ uv sync --locked
 uv run --no-sync make ci
 ```
 
-The CPU lock does not require CUDA. For accelerator runs use a separate environment, install the appropriate JAX build matching the locked JAX version and verify the selected device with `python -c "import jax; print(jax.devices())"`.
-
 For a library-only install in an existing virtual environment use `python -m pip install .`. This resolves compatible versions and does not enforce the development lockfile.
+
+## GPU search
+
+The CPU environment has no CUDA requirement. On a Linux machine with a
+compatible NVIDIA driver, use a separate environment with the CUDA 12 extra
+provided by the repository's pinned JAX release. Run from the repository root.
+
+```sh
+uv venv --python 3.12 .venv-gpu
+source .venv-gpu/bin/activate
+uv export --locked --no-emit-project --no-hashes -o .venv-gpu/requirements.txt
+uv pip install -r .venv-gpu/requirements.txt -e . 'jax[cuda12]==0.6.2'
+uv pip check
+# On a shared host, select available GPU indices before starting JAX.
+export CUDA_DEVICE_ORDER=PCI_BUS_ID
+export CUDA_VISIBLE_DEVICES=0,1
+export XLA_PYTHON_CLIENT_PREALLOCATE=false
+python -c "import jax; print(jax.local_devices(backend='gpu'))"
+python -m benchmarks.search --device gpu --devices all --staged --steps 32 --starts 2 --repetitions 1
+```
+
+Use the activated environment's `python` for GPU commands. An explicit
+`++algo.device=gpu` or `--device gpu` fails if JAX cannot find a GPU.
+Replace `0,1` with the indices you intend to use from `nvidia-smi`. JAX
+numbers visible devices from zero. `--devices all` uses every visible GPU.
+The optimizer and archive stay in one process on the host. See the
+[scaling benchmarks](../benchmarks/README.md#local-gpus-and-profiling)
+for single-GPU and multi-GPU checks.

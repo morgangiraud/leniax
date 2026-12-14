@@ -67,8 +67,6 @@ Configurations without a selector default to `map_elites`.
   until the remainder runs out.
 - `algo.mut_sigma0` controls Gaussian mutation. `algo.sigma0` sets the initial
   step size of each CMA-ES distribution and defaults to 0.15.
-- `++algo.screening_steps=144` controls the first pass. See the
-  [search benchmarks](benchmarks/README.md) for full and staged comparisons.
 
 Both examples write a portable `final.json` archive, metrics, plots and a video to
 the Hydra output directory. Load results with `leniax.qd.load_qd_grid_and_config(path)`.
@@ -76,6 +74,34 @@ Each elite stores its parameters, fitness, descriptors and replay configuration.
 The archive supports replaying individuals. Resuming the optimizer also requires
 the random streams and CMA state, which are not saved. Use the
 [earlier version](https://github.com/morgangiraud/leniax/tree/8c0a19a) for old `final.p` archives.
+
+#### Scaling a search on one machine
+
+Both examples use the first device on JAX's default backend. On CPU they
+run independent starts on up to 32 available logical CPUs. On GPU they
+screen batches and replay survivors. These commands save the archive,
+configuration and metrics without generating plots or videos.
+
+```sh
+# CPU
+uv run python examples/qd_cmame.py ++algo.device=cpu ++algo.workers=16 ++algo.log_freq=16 ++other.plot=false other.render_bests=false
+
+# In a GPU-enabled environment, select one GPU or all local GPUs
+python examples/qd_cmame.py ++algo.device=gpu ++algo.devices=1 ++other.plot=false other.render_bests=false
+python examples/qd_cmame.py ++algo.device=gpu ++algo.devices=all ++other.plot=false other.render_bests=false
+```
+
+Use `++algo.chunk_size=4` to prepare at most four candidates at once on
+each device. This preserves the population, random keys and optimizer update
+order. Each candidate still initializes all of its starts together. For more
+GPU parallelism, give each device multiple candidates. Changing
+`algo.batch_size` changes the search itself.
+
+Set `++algo.workers=1` to use batched CPU evaluation. The batched path
+accepts `++algo.screening_steps=144` or `++algo.staged=false` for a full
+simulation. The optional `++algo.fft=real` uses smaller spectra and can change
+which creatures survive. See [GPU setup](docs/installation.md) and
+[benchmarking and profiling](benchmarks/README.md) before comparing runs.
 
 #### Replaying earlier searches
 

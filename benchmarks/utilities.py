@@ -9,7 +9,7 @@ import jaxlib
 import numpy as np
 
 
-def environment(device):
+def environment(device, *others):
     """Process high water marks include compilation and earlier cases in this process."""
     try:
         import resource
@@ -20,17 +20,22 @@ def environment(device):
     except ImportError:
         peak = None
 
-    memory = device.memory_stats() or {}
+    devices = [
+        {"id": d.id, "kind": d.device_kind, "peak_device_bytes": (d.memory_stats() or {}).get("peak_bytes_in_use")}
+        for d in (device, *others)
+    ]
     return {
         "backend": device.platform,
         "device": device.device_kind,
+        "device_count": len(devices),
+        "devices": devices,
         "platform": platform.platform(),
         "logical_cpus": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
         "python": platform.python_version(),
         "jax": jax.__version__,
         "jaxlib": jaxlib.__version__,
         "peak_rss_bytes": peak,
-        "peak_device_bytes": memory.get("peak_bytes_in_use"),
+        "peak_device_bytes": devices[0]["peak_device_bytes"],
     }
 
 

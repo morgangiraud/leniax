@@ -3,6 +3,7 @@ import psutil
 import time
 import json
 import math
+from concurrent.futures import ThreadPoolExecutor
 import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 from multiprocessing import get_context
@@ -29,34 +30,102 @@ from .statistics import build_compute_stats_fn
 QDMetrics = Dict[str, Dict[str, list]]
 
 
+def search_devices(backend: str = 'auto', count: int | str = 1) -> Tuple[jax.Device, ...]:
+    """Select devices on this machine. An explicit backend never falls back to CPU."""
+    if backend == 'auto':
+        default = jax.default_device.value
+        if isinstance(default, str):
+            backend = default
+        elif default is not None and count == 1:
+            return (default,)
+    try:
+        local = jax.local_devices(backend=None if backend == 'auto' else backend)
+    except RuntimeError as error:
+        raise ValueError(f"No local JAX devices for {backend!r}: {error}") from error
+    if count == 'all':
+        count = len(local)
+    if isinstance(count, str) and count.isdecimal():
+        count = int(count)
+    if type(count) is not int or not 1 <= count <= len(local):
+        raise ValueError(f"Choose 'all' or 1 to {len(local)} local {backend} devices, got {count!r}")
+    return tuple(local[:count])
+
+
+def _cpu_scores(pool: ThreadPoolExecutor, simulate: Callable, inputs: Tuple, descriptors: Tuple[str, ...]) -> Dict:
+    """Schedule independent starts so long-lived creatures do not stall a batch."""
+    # CPU views avoid launching JAX indexing operations for every start.
+    cells, *parameters = jax.device_get(inputs)
+    shape = cells.shape[:2]
+    device = inputs[0].device
+
+    def run_one(index):
+        row, col = index
+        with jax.default_device(device):
+            return jax.device_get(simulate(cells[row, col], *(arg[row] for arg in parameters)))
+
+    counts, means = zip(*pool.map(run_one, np.ndindex(shape)))
+    features = np.asarray(means).reshape(*shape, len(descriptors))
+    return {'N': np.asarray(counts).reshape(shape), **{name: features[..., i] for i, name in enumerate(descriptors)}}
+
+
+def _device_chunks(size: int, devices: int, offset: int, limit: int | None):
+    """Keep screening groups together and use every device with work available."""
+    if limit is not None and size >= devices * limit:
+        for start in range(offset * limit, size, devices * limit):
+            yield slice(start, start + limit)
+    else:
+        # Less than one full chunk per device. Distribute the remainder
+        # evenly, e.g. five candidates on four devices become 2, 1, 1, 1.
+        width, remainder = divmod(size, devices)
+        start = offset * width + min(offset, remainder)
+        if start < size:
+            yield slice(start, start + width + int(offset < remainder))
+
+
 def build_eval_lenia_config_mem_optimized_fn(
     qd_config: Dict,
     fitness_coef: float = 1.,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
     *,
     staged: bool = False,
     screening_steps: int = 144,
+    devices: Tuple[jax.Device, ...] | None = None,
+    chunk_size: int | None = None,
+    workers: int = 1,
 ) -> Callable:
     """Build a batched evaluator. The default runs every start for the full horizon.
 
-    With staged evaluation the first pass rejects starts that have already failed.
-    Surviving starts are replayed from frame zero with the original inputs. Custom
-    update rules use the full pass because their random draws can depend on batch
-    shape or the requested number of frames.
+    Split a generation across local devices, preparing at most chunk_size
+    candidates per device at a time. Staged batches replay only survivors.
+    On a single CPU device workers > 1 instead schedules independent starts
+    with exact early stopping. Custom updates retain their full random stream.
     """
     steps = qd_config['run_params']['max_run_iter']
     if steps < 1 or screening_steps < 1:
         raise ValueError("Simulation and screening lengths must be positive")
+    if devices is None:
+        devices = search_devices()
+    if not devices or len(set(devices)) != len(devices) or any(
+        d.platform != devices[0].platform or d.process_index != jax.process_index() for d in devices
+    ):
+        raise ValueError("Select distinct local devices from one JAX backend")
+    if type(workers) is not int or workers < 1 or (chunk_size is not None and (type(chunk_size) is not int or chunk_size < 1)):
+        raise ValueError("Workers and chunk size must be positive integers")
+    if workers > 1 and (len(devices) != 1 or devices[0].platform != 'cpu'):
+        raise ValueError("Multiple workers require a single CPU device")
     world = qd_config['world_params']
     render = qd_config['render_params']
     slug = world.get('get_state_fn_slug', 'v1')
-    K, mapping = leniax_kernels.get_kernels_and_mapping(
-        qd_config['kernels_params'], render['world_size'], world['nb_channels'], world['R'], fft
-    )
+    with jax.default_device(devices[0]):
+        K, mapping = leniax_kernels.get_kernels_and_mapping(
+            qd_config['kernels_params'], render['world_size'], world['nb_channels'], world['R'], fft
+        )
+        compute_stats = build_compute_stats_fn(world, render)
+    kernels = {device: jax.device_put(K, device) for device in devices}
     update = leniax_helpers.build_update_fn(K.shape, mapping, slug, world.get('weighted_average', True), fft)
-    compute_stats = build_compute_stats_fn(world, render)
     deterministic = (leniax_core.get_state, leniax_core.get_state_v2, leniax_core.get_state_simple)
-    use_stages = staged and leniax_core.register[slug] in deterministic
+    independent = leniax_core.register[slug] in deterministic
+    use_stages = staged and independent
     descriptors = _descriptor_names(qd_config)
     required = ('mass', 'channel_mass', 'mass_volume', *descriptors)
 
@@ -66,22 +135,66 @@ def build_eval_lenia_config_mem_optimized_fn(
         stats, shift, center, angle = compute_stats(*args, dt=dt)
         return {name: stats[name] for name in required}, shift, center, angle
 
-    def evaluate(individuals: List[LeniaIndividual]) -> List[LeniaIndividual]:
-        if not individuals:
-            return []
-        key, inputs = get_dynamic_args(qd_config, individuals, fft)
+    run_one = leniax_runner.build_run_until_failure(update, compute_stats, steps, descriptors)
+
+    def batch_scores(key, batch, length):
+        stats, _ = leniax_runner.run_scan_mem_optimized(
+            key, *batch, length, world['R'], update, search_stats if use_stages else compute_stats
+        )
+        return _window_means(stats['N'], {name: stats[name] for name in descriptors})
+
+    # Keep the final cells and full histories inside the compiled computation.
+    # Leave the full reference runner available for profiling and comparisons.
+    score = jax.jit(batch_scores, static_argnums=2) if use_stages else batch_scores
+
+    def evaluate_chunk(chunk, device, shared_key, pool):
+        key, inputs = get_dynamic_args(qd_config, chunk, fft, base_kernel=kernels[device])
+        if shared_key is not None:
+            key = jax.device_put(shared_key, device)
 
         def simulate(batch, length):
-            stats, _ = leniax_runner.run_scan_mem_optimized(
-                key, *batch, length, world['R'], update, search_stats if use_stages else compute_stats
-            )
-            return _summarize(stats, descriptors)
+            return jax.device_get(score(key, batch, length))
 
-        if use_stages and screening_steps < steps:
+        if pool is not None:
+            scores = _cpu_scores(pool, run_one, inputs, descriptors)
+        elif use_stages and screening_steps < steps:
             scores = _screen_and_replay(simulate, inputs, steps, screening_steps)
         else:
             scores = simulate(inputs, steps)
-        return _apply_scores(individuals, scores, fitness_coef)
+        _apply_scores(chunk, scores, fitness_coef)
+        for ind in chunk:
+            if fft is not True or 'fft' in ind.qd_config['algo']:
+                ind.qd_config['algo']['fft'] = fft
+
+    def evaluate(individuals: List[LeniaIndividual]) -> List[LeniaIndividual]:
+        if not individuals:
+            return []
+        # Custom updates share the last candidate's post-initialization key
+        # across the original vmap. Preserve it even when the batch is split.
+        shared_key = None
+        if not independent and (len(devices) > 1 or (chunk_size is not None and chunk_size < len(individuals))):
+            last = individuals[-1]
+            with jax.default_device(devices[0]):
+                shared_key, _ = _initial_states(last.get_config(), jax.device_put(last.rng_key, devices[0]))
+
+        def evaluate_device(device, offset, pool=None):
+            with jax.default_device(device):
+                for section in _device_chunks(len(individuals), len(devices), offset, chunk_size):
+                    evaluate_chunk(individuals[section], device, shared_key, pool)
+
+        if len(devices) > 1:
+            # One independent queue per device. No full generation is ever
+            # materialized on device zero, and no padding enters the optimizer.
+            with ThreadPoolExecutor(len(devices)) as pool:
+                futures = [pool.submit(evaluate_device, device, i) for i, device in enumerate(devices)]
+                for future in futures:
+                    future.result()
+        elif workers > 1 and independent:
+            with ThreadPoolExecutor(workers) as pool:
+                evaluate_device(devices[0], 0, pool)
+        else:
+            evaluate_device(devices[0], 0)
+        return individuals
 
     return evaluate
 
@@ -156,17 +269,46 @@ def replay_initial_states(config: Dict) -> Tuple[jax.Array, jax.Array]:
     return _initial_states(config, jnp.asarray(config['algo']['init_rng_key'], dtype=jnp.uint32))
 
 
+def _prepare_starts(configs: List[Dict], individuals: List[LeniaIndividual], device: jax.Device | None):
+    """Batch GPU dispatch while retaining each candidate's exact random stream."""
+    config = configs[0]
+    world = config['world_params']
+    starts = config['run_params']['nb_init_search']
+    channels = world['nb_channels']
+    size = config['render_params']['world_size']
+    initialize = leniax_init.register[config['algo']['init_slug']]
+    builtins = (leniax_init.random_uniform, leniax_init.perlin, leniax_init.cropped_perlin)
+    if (device is not None and device.platform == 'gpu' and starts > 0 and initialize in builtins
+            and str(jax.random.key_impl(individuals[0].rng_key)) == 'threefry2x32'
+            and all(c['algo']['init_slug'] == config['algo']['init_slug'] and c['world_params']['R'] == world['R']
+                    for c in configs)):
+        keys = jax.device_put(jnp.stack([ind.rng_key for ind in individuals]), device)
+        params = [c['kernels_params'][0]['gf_params'] for c in configs]
+        keys, noise = leniax_init.initialize_batch(initialize, keys, starts * channels, size, world['R'], params)
+        return keys[-1], noise.reshape(len(configs), starts, channels, *size)
+
+    cells = []
+    for cfg, ind in zip(configs, individuals):
+        key = ind.rng_key if device is None else jax.device_put(ind.rng_key, device)
+        key, initial = _initial_states(cfg, key)
+        cells.append(initial)
+    return key, jnp.stack(cells)
+
+
 def get_dynamic_args(
     qd_config: Dict,
     leniax_sols: List[LeniaIndividual],
-    fft: bool = True
+    fft: leniax_kernels.FFTMode = True,
+    *,
+    base_kernel: jax.Array | None = None,
 ) -> Tuple[jax.Array, Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]]:
-    """Prepare dynamic arguments to be used in parrallel simulations
+    """Prepare dynamic arguments for parallel simulations.
 
     Args:
         qd_config: Leniax QD configuration
         leniax_sols: Candidate Leniax solutions
-        fft: Set to ``True`` to use FFT optimization
+        fft: Choose full FFT, real FFT, or spatial convolution
+        base_kernel: Precomputed filters for candidates that only vary growth or weights
 
     Returns:
         A 2-tuple representing a JAX PRNG key and a 5-tuple of the batch of simulation parameters of shape
@@ -179,39 +321,44 @@ def get_dynamic_args(
     render_params = qd_config['render_params']
     world_size = render_params['world_size']
 
-    all_cells0 = []
+    configs = [ind.get_config() for ind in leniax_sols]
+    rng_key, cells = _prepare_starts(configs, leniax_sols, base_kernel.device if base_kernel is not None else None)
     all_Ks = []
     all_gf_params = []
     all_kernels_weight_per_channel = []
     all_Ts = []
-    for ind in leniax_sols:
-        config = ind.get_config()
+
+    def filters(params):
+        # Raw filters may contain NumPy arrays whose equality is not scalar.
+        fields = [{k: v for k, v in p.items() if k not in ('gf_params', 'h')} for p in params]
+        return jax.tree_util.tree_flatten(fields)
+
+    def matches_base(params):
+        leaves, structure = filters(params)
+        return structure == base_structure and all(np.array_equal(a, b) for a, b in zip(leaves, base_leaves))
+
+    base_leaves, base_structure = filters(qd_config['kernels_params'])
+    for config in configs:
         kernels_params = config['kernels_params']
 
-        K, mapping = leniax_kernels.get_kernels_and_mapping(kernels_params, world_size, nb_channels, R, fft)
-        gf_params = mapping.get_gf_params()
-        kernels_weight_per_channel = mapping.get_kernels_weight_per_channel()
-
-        rng_key, cells0 = _initial_states(config, ind.rng_key)
-
-        all_cells0.append(cells0)
+        if base_kernel is not None and matches_base(kernels_params):
+            K = base_kernel
+            ordered = sorted(kernels_params, key=lambda p: p['c_in'])
+            mapping = leniax_kernels.build_mapping(ordered, nb_channels)
+        else:
+            K, mapping = leniax_kernels.get_kernels_and_mapping(kernels_params, world_size, nb_channels, R, fft)
         all_Ks.append(K)
-        all_gf_params.append(gf_params)
-        all_kernels_weight_per_channel.append(kernels_weight_per_channel)
+        all_gf_params.append([params for channel in mapping.cin_gf_params for params in channel])
+        all_kernels_weight_per_channel.append(mapping.kernels_weight_per_channel)
         all_Ts.append(config['world_params']['T'])
 
-    all_cells0_jnp = jnp.stack(all_cells0)  # add a dimension
-    all_Ks_jnp = jnp.stack(all_Ks)
-    all_gf_params_jnp = jnp.stack(all_gf_params)
-    all_kernels_weight_per_channel_jnp = jnp.stack(all_kernels_weight_per_channel)
-    all_Ts_jnp = jnp.stack(all_Ts)
-
+    # Upload each small parameter array once for the whole chunk.
     dynamic_args = (
-        all_cells0_jnp,
-        all_Ks_jnp,
-        all_gf_params_jnp,
-        all_kernels_weight_per_channel_jnp,
-        all_Ts_jnp,
+        cells,
+        jnp.stack(all_Ks),
+        jnp.asarray(all_gf_params, dtype=jnp.float32),
+        jnp.asarray(all_kernels_weight_per_channel, dtype=jnp.float32),
+        jnp.asarray(all_Ts),
     )
 
     return rng_key, dynamic_args
@@ -318,7 +465,7 @@ def run_qd_search(
         for name, value in values.items():
             metrics[name]['x'].append(iteration)
             metrics[name]['y'].append(value)
-        save_all(iteration, archive, fitness_domain, fitness, features)
+        save_all(iteration, archive, fitness_domain, fitness, features, frame=math.ceil(iteration / log_freq))
         logging.info("Generation %d, %d/%d candidates, %.2f%% coverage, best %.4f, %.2fs",
                      iteration, start + len(genes), budget, 100 * archive.coverage, scores.max(), time.perf_counter() - t0)
 
@@ -339,7 +486,12 @@ def render_best(grid: GridArchive, fitness_threshold: float):
         if elite.fitness >= fitness_threshold:
             key, subkey = jax.random.split(key)
             bests.append(LeniaIndividual(elite.metadata, subkey, elite.solution))
-    if bests:
+    if bests and jax.default_backend() != 'cpu':
+        # Spawned processes would each initialize a fresh accelerator runtime
+        # and compete for the same GPU memory. Reuse the selected device.
+        for item in enumerate(bests):
+            render_found_lenia(item)
+    elif bests:
         workers = max(1, (psutil.cpu_count(logical=False) or 1) - 1)
         with get_context('spawn').Pool(processes=min(workers, len(bests))) as pool:
             pool.map(render_found_lenia, enumerate(bests))
@@ -374,7 +526,9 @@ def render_found_lenia(enum_lenia: Tuple[int, LeniaIndividual]):
 
             start_time = time.time()
             rng_key, subkey = jax.random.split(rng_key)
-            all_cells, _, _, stats_dict = leniax_helpers.init_and_run(subkey, config, use_init_cells=True, with_jit=True, fft=True, stat_trunc=True)
+            all_cells, _, _, stats_dict = leniax_helpers.init_and_run(
+                subkey, config, use_init_cells=True, with_jit=True, fft=config['algo'].get('fft', True), stat_trunc=True
+            )
             if not len(all_cells):
                 logging.info('No valid frames for this initial state.')
                 continue
@@ -409,16 +563,18 @@ def save_ccdf(archive: GridArchive, fullpath: str):
     plt.close(fig)
 
 
-def save_metrics(metrics: QDMetrics, save_dir: str):
+def save_metrics(metrics: QDMetrics, save_dir: str, *, plot: bool = True):
     """Save one plot per metric and the numerical history."""
+    with open(os.path.join(save_dir, 'metrics.json'), 'w') as file:
+        json.dump(metrics, file, indent=2)
+    if not plot:
+        return
     for name, values in metrics.items():
         fig, ax = plt.subplots()
         ax.plot(values["x"], values["y"])
         ax.set(title=name, xlabel="Generation")
         fig.savefig(os.path.join(save_dir, f"{name}.png"))
         plt.close(fig)
-    with open(os.path.join(save_dir, 'metrics.json'), 'w') as file:
-        json.dump(metrics, file, indent=2)
 
 
 def save_heatmap(archive: GridArchive, fitness_domain: Tuple, fullpath: str):
@@ -457,12 +613,13 @@ def save_parallel_axes_plot(archive: GridArchive, fitness_domain: Tuple, fullpat
     plt.close(fig)
 
 
-def save_all(iteration: int, archive: GridArchive, fitness_domain: Tuple, fitness: List, features: List):
+def save_all(iteration: int, archive: GridArchive, fitness_domain: Tuple, fitness: List, features: List, *, frame: int | None = None):
     """Keep a single latest archive and plot each sampled population beside its grid."""
     archive.save('final.json')
-    if len(archive.shape) != 2:
+    if len(archive.shape) != 2 or not archive.qd_config.get('other', {}).get('plot', True):
         return
-    prefix = f'{iteration:04d}'
+    # FFmpeg expects contiguous filenames even when checkpoints are sparse.
+    prefix = f'{frame or iteration:04d}'
     save_heatmap(archive, fitness_domain, f'{prefix}-archive_heatmap.png')
     x, y = zip(archive.lower_bounds, archive.upper_bounds)
     fig, ax = plt.subplots(figsize=(8, 6))
@@ -480,7 +637,10 @@ def save_search_results(archive: GridArchive, fitness_domain: Tuple, metrics: QD
     from .video import render_qd_search
 
     leniax_utils.save_config(os.getcwd(), archive.qd_config)
-    save_metrics(metrics, os.getcwd())
+    plot = archive.qd_config.get('other', {}).get('plot', True)
+    save_metrics(metrics, os.getcwd(), plot=plot)
+    if not plot:
+        return
     save_ccdf(archive, 'archive_ccdf.png')
     save_parallel_axes_plot(archive, fitness_domain, 'archive_parallel_plot.png')
     if len(archive.shape) == 2:

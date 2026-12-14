@@ -35,14 +35,14 @@ cdir = os.path.dirname(os.path.realpath(__file__))
 def init(
     config: Dict,
     use_init_cells: bool = True,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, leniax_kernels.KernelMapping]:
     """Construct the initial state and metadata to run a simulation.
 
     Args:
         config: Leniax confguration
         use_init_cells: Set to ``True`` to use the ``init_cells`` configuration property.
-        fft: Set to ``True`` to use FFT optimization
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution
 
     Returns:
         A 3-tuple representing the initial state, Kernel and mapping data
@@ -133,7 +133,7 @@ def init_and_run(
     config: Dict,
     use_init_cells: bool = True,
     with_jit: bool = True,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
     stat_trunc: bool = False
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, Dict]:
     """Initialize and simulate a Lenia configuration
@@ -147,7 +147,7 @@ def init_and_run(
         config: Lenia configuration
         use_init_cells: Set to ``True`` to use the ``init_cells`` configuration property.
         with_jit: Set to ``True`` to use the jitted scan implementation
-        fft: Set to ``True`` to use FFT optimization
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution
         stat_trunc: Set to ``True`` to truncate run based on its statistics
 
     Returns:
@@ -250,7 +250,7 @@ def search_for_mutation(
     config: Dict,
     nb_scale_for_stability: int = 1,
     use_init_cells: bool = True,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
     mutation_rate: float = 1e-5,
 ) -> Tuple[Dict, int]:
     """Search for a stable mutation
@@ -259,7 +259,7 @@ def search_for_mutation(
         rng_key: JAX PRNG key.
         config: Lenia configuration.
         use_init_cells: Set to ``True`` to use the ``init_cells`` configuration property.
-        fft: Set to ``True`` to use FFT optimization.
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution.
         nb_scale_for_stability: Number of time the configuration will be scaled and tested.
         mutation_rate: Mutation rate.
 
@@ -328,14 +328,14 @@ def search_for_mutation(
 def search_for_init(
     rng_key: jax.Array,
     config: Dict,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
 ) -> Tuple[Dict, int]:
     """Search for a stable initial state
 
     Args:
         rng_key: JAX PRNG key.
         config: Lenia configuration.
-        fft: Set to ``True`` to use FFT optimization.
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution.
 
     Returns:
         A 2-tuple of a dictionnary with the best run data and
@@ -414,7 +414,7 @@ def build_update_fn(
     mapping: leniax_kernels.KernelMapping,
     get_state_fn_slug: str = 'v1',
     average_weight: bool = True,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
 ) -> Callable:
     """Construct an Leniax update function
 
@@ -424,7 +424,7 @@ def build_update_fn(
         kernel_shape: Kernel shape.
         mapping: Mapping data.
         get_state_fn_slug: Which version of Lenia should be run
-        fft: Set to ``True`` to use FFT optimization
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution
 
     Returns:
         A Leniax update function
@@ -441,7 +441,7 @@ def build_update_fn(
 def build_get_potential_fn(
     kernel_shape: Tuple[int, ...],
     true_channels: Optional[List[bool]] = None,
-    fft: bool = True,
+    fft: leniax_kernels.FFTMode = True,
     channel_first: bool = True,
 ) -> Callable:
     """Construct an Leniax potential function
@@ -451,7 +451,7 @@ def build_get_potential_fn(
     Args:
         kernel_shape: Kernel shape.
         true_channels: Boolean array indicating the true potential channels
-        fft: Set to ``True`` to use FFT optimization
+        fft: Use True for full FFT, 'real' for half spectra or False for spatial convolution
 
     Returns:
         A Leniax potential function
@@ -466,9 +466,10 @@ def build_get_potential_fn(
     else:
         tc_indices = None
 
-    if fft is True:
+    if fft:
         return functools.partial(
             leniax_core.get_potential_fft,
+            real_fft=fft == 'real',
             tc_indices=tc_indices,
             channel_first=channel_first,
         )

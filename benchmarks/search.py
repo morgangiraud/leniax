@@ -35,9 +35,9 @@ def population(config, generation):
         optimizer.tell([ind.fitness for ind in scored], [ind.features for ind in scored], [ind.get_config() for ind in scored])
 
 
-def benchmark(config, generation, repetitions):
+def benchmark(config, generation, repetitions, *, staged=False, screening_steps=144):
     optimizer, batch = population(config, generation)
-    evaluate = qd.build_eval_lenia_config_mem_optimized_fn(config)
+    evaluate = qd.build_eval_lenia_config_mem_optimized_fn(config, staged=staged, screening_steps=screening_steps)
 
     def run():
         scored = evaluate(batch)
@@ -80,6 +80,7 @@ def benchmark(config, generation, repetitions):
         "new_full_length_bins": new_bins,
         "new_full_length_bins_per_second": new_bins / times["median_seconds"],
         "workload": workload,
+        "evaluator": {"staged": staged, "screening_steps": screening_steps if staged else None},
         "timing": times,
         "candidates_per_second": len(batch) / times["median_seconds"],
         "fitness": np.asarray(result["fitness"]).tolist(),
@@ -106,6 +107,8 @@ def compare(baseline, current):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=["cpu", "gpu", "tpu"], default="cpu")
+    parser.add_argument("--staged", action="store_true", help="Screen starts before replaying survivors")
+    parser.add_argument("--screening-steps", type=int, default=144)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--generation", type=int, default=1)
     parser.add_argument("--steps", type=int, default=1024)
@@ -115,7 +118,7 @@ def main():
     parser.add_argument("--output", type=Path, help="Save the JSON report to this file")
     parser.add_argument("--compare", type=Path, help="Verify parity and compare with a prior report")
     args = parser.parse_args()
-    if min(args.generation, args.steps, args.starts, args.batch_size, args.repetitions) < 1:
+    if min(args.screening_steps, args.generation, args.steps, args.starts, args.batch_size, args.repetitions) < 1:
         parser.error("Workload sizes, generation and repetitions must be positive")
     if args.compare and args.output and args.compare.resolve() == args.output.resolve():
         parser.error("Choose an output file different from the baseline")
@@ -130,7 +133,7 @@ def main():
     config = utils.get_container(cfg, directory)
     device = jax.devices(args.device)[0]
     with jax.default_device(device):
-        report = benchmark(config, args.generation, args.repetitions)
+        report = benchmark(config, args.generation, args.repetitions, staged=args.staged, screening_steps=args.screening_steps)
     report["environment"] = utilities.environment(device)
     if args.compare:
         report["speedup"] = compare(json.loads(args.compare.read_text(encoding="utf-8")), report)

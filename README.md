@@ -51,6 +51,10 @@ In this setting, Lenia is considered as a black-box function and we want to quer
 
 For more information about how the experiments and limitations check the [experiments](experiments) folder.
 
+The CMA-ME example screens starts for 144 steps and replays survivors. See
+[search benchmarks](benchmarks/README.md) for the reference evaluator, controls
+and reproducible comparisons.
+
 #### Replaying earlier searches
 
 The Python and compiled runners count valid pre-update frames, including the last

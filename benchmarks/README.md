@@ -11,7 +11,7 @@ Try a short CPU run and verify another run against its JSON report.
 
 ```sh
 uv run python -m benchmarks.search --batch-size 2 --starts 2 --steps 32 --output baseline.json
-uv run python -m benchmarks.search --batch-size 2 --starts 2 --steps 32 --compare baseline.json
+uv run python -m benchmarks.search --batch-size 2 --starts 2 --steps 32 --staged --screening-steps 16 --compare baseline.json
 ```
 
 The default workload replays the first population from
@@ -21,6 +21,7 @@ full batch run
 
 ```sh
 uv run python -m benchmarks.search --seed 1 --generation 1 --repetitions 3 --output full.json
+uv run python -m benchmarks.search --seed 1 --generation 1 --repetitions 3 --staged --compare full.json --output staged.json
 ```
 
 - The timed evaluator includes initialization, kernel preparation, simulation
@@ -40,6 +41,28 @@ uv run python -m benchmarks.search --seed 1 --generation 1 --repetitions 3 --out
 - Use `--device gpu` with an accelerator-enabled JAX installation.
   The memory fields report process peak RSS and, where available, device
   allocation high water marks in bytes. They include setup and earlier calls.
+
+### How screening works
+
+The default benchmark and library evaluator run all starts to the step limit.
+The [CMA-ME example](../examples/qd_cmame.py) enables staged evaluation by
+default. Pass `++algo.staged=false` to the example to disable it or
+`++algo.screening_steps=144` to change the first pass. The matching library
+options are `staged=True` and `screening_steps=144`.
+
+The first pass keeps the three statistics required by the stopping rules plus
+the behavior descriptors requested by the configuration. A failed start can
+never recover under these rules. Only starts that reach the cutoff can need a
+longer history. They replay from their original initial states so the full
+history of motion and survival is preserved. Replay batches round up to a power
+of two and ignore padded entries when scoring. For dense survivor sets the
+second pass uses the complete original batch. Custom update rules always run
+the reference path. Short runs at or below the cutoff use a single pass.
+
+The extra pass can slow down populations with high survival rates. Compare
+paired runs with the same seed and generation, including late generations in
+your target workload. Use a shorter cutoff only after measuring the tradeoff
+between replay cost and the number of survivors.
 
 ## Simulation, gradients and convolutions
 

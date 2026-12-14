@@ -20,6 +20,7 @@ from ribs.visualize import grid_archive_heatmap, cvt_archive_heatmap
 from ribs.emitters import GaussianEmitter, ImprovementEmitter, OptimizingEmitter, RandomDirectionEmitter
 from ribs.optimizers import Optimizer
 
+from . import core as leniax_core
 from . import utils as leniax_utils
 from . import loader as leniax_loader
 from . import runner as leniax_runner
@@ -33,51 +34,115 @@ from .statistics import build_compute_stats_fn
 QDMetrics = Dict[str, Dict[str, list]]
 
 
-def build_eval_lenia_config_mem_optimized_fn(qd_config: Dict, fitness_coef: float = 1., fft: bool = True) -> Callable:
-    """Construct the evaluation function for the mem_optimized runner function
+def build_eval_lenia_config_mem_optimized_fn(
+    qd_config: Dict,
+    fitness_coef: float = 1.,
+    fft: bool = True,
+    *,
+    staged: bool = False,
+    screening_steps: int = 144,
+) -> Callable:
+    """Build a batched evaluator. The default runs every start for the full horizon.
 
-    Args:
-        qd_config: QD configuration
-        fitness_coef: Multiply all returned fitness by this coefficient before ranking (mainly used to negate raw fitness values)
-        fft: Set to ``True`` to use FFT optimization
-
-    Returns:
-        The evaluation function.
+    With staged evaluation the first pass rejects starts that have already failed.
+    Surviving starts are replayed from frame zero with the original inputs. Custom
+    update rules use the full pass because their random draws can depend on batch
+    shape or the requested number of frames.
     """
-    max_run_iter = qd_config['run_params']['max_run_iter']
-    world_params = qd_config['world_params']
-    R = world_params['R']
-
-    render_params = qd_config['render_params']
-    get_state_fn_slug = world_params['get_state_fn_slug'] if 'get_state_fn_slug' in world_params else 'v1'
-    weighted_average = world_params['weighted_average'] if 'weighted_average' in world_params else True
-    kernels_params = qd_config['kernels_params']
-
+    steps = qd_config['run_params']['max_run_iter']
+    if steps < 1 or screening_steps < 1:
+        raise ValueError("Simulation and screening lengths must be positive")
+    world = qd_config['world_params']
+    render = qd_config['render_params']
+    slug = world.get('get_state_fn_slug', 'v1')
     K, mapping = leniax_kernels.get_kernels_and_mapping(
-        kernels_params, render_params['world_size'], world_params['nb_channels'], world_params['R'], fft
+        qd_config['kernels_params'], render['world_size'], world['nb_channels'], world['R'], fft
     )
-    update_fn = leniax_helpers.build_update_fn(K.shape, mapping, get_state_fn_slug, weighted_average, fft)
-    compute_stats_fn = build_compute_stats_fn(world_params, render_params)
+    update = leniax_helpers.build_update_fn(K.shape, mapping, slug, world.get('weighted_average', True), fft)
+    compute_stats = build_compute_stats_fn(world, render)
+    deterministic = (leniax_core.get_state, leniax_core.get_state_v2, leniax_core.get_state_simple)
+    use_stages = staged and leniax_core.register[slug] in deterministic
+    descriptors = _descriptor_names(qd_config)
+    required = ('mass', 'channel_mass', 'mass_volume', *descriptors)
 
-    def eval_lenia_config_mem_optimized(leniax_sols: List[LeniaIndividual]) -> List[LeniaIndividual]:
-        qd_config = leniax_sols[0].qd_config
+    def search_stats(*args, dt):
+        # Returning only the stopping rules' inputs and requested descriptors lets
+        # XLA eliminate unused reductions and histories from the scan.
+        stats, shift, center, angle = compute_stats(*args, dt=dt)
+        return {name: stats[name] for name in required}, shift, center, angle
 
-        rng_key, dynamic_args = get_dynamic_args(qd_config, leniax_sols, fft)
-        stats, _ = leniax_runner.run_scan_mem_optimized(
-            rng_key,
-            *dynamic_args,
-            max_run_iter,
-            R,
-            update_fn,
-            compute_stats_fn,
-        )
-        stats['N'].block_until_ready()
+    def evaluate(individuals: List[LeniaIndividual]) -> List[LeniaIndividual]:
+        if not individuals:
+            return []
+        key, inputs = get_dynamic_args(qd_config, individuals, fft)
 
-        results = update_individuals(leniax_sols, stats, fitness_coef)
+        def simulate(batch, length):
+            stats, _ = leniax_runner.run_scan_mem_optimized(
+                key, *batch, length, world['R'], update, search_stats if use_stages else compute_stats
+            )
+            return _summarize(stats, descriptors)
 
-        return results
+        if use_stages and screening_steps < steps:
+            scores = _screen_and_replay(simulate, inputs, steps, screening_steps)
+        else:
+            scores = simulate(inputs, steps)
+        return _apply_scores(individuals, scores, fitness_coef)
 
-    return eval_lenia_config_mem_optimized
+    return evaluate
+
+
+def _screen_and_replay(simulate: Callable, inputs: Tuple, steps: int, cutoff: int) -> Dict:
+    """Merge per-start scores without expanding short histories to the full horizon."""
+    screened = simulate(inputs, cutoff)
+    counts = screened['N']
+    candidates, starts = np.where(counts == cutoff)
+    survivors = len(candidates)
+    if not survivors:
+        return screened
+
+    # Round up to bound the number of compiled shapes as survival rates change.
+    # A dense batch uses the original inputs and avoids duplicating large kernels.
+    bucket = 1 << (survivors - 1).bit_length()
+    if bucket >= counts.size or survivors * 2 >= counts.size:
+        return simulate(inputs, steps)
+
+    rows = np.pad(candidates, (0, bucket - survivors), mode='edge')
+    cols = np.pad(starts, (0, bucket - survivors), mode='edge')
+    compact = (inputs[0][rows, cols][:, None], *(arg[rows] for arg in inputs[1:]))
+    replayed = simulate(compact, steps)
+    merged = {}
+    for key, values in screened.items():
+        merged[key] = values.copy()
+        merged[key][candidates, starts] = replayed[key][:survivors, 0]
+    return merged
+
+
+def _descriptor_names(config: Dict) -> Tuple[str, ...]:
+    return tuple(key.removeprefix('behaviours.') for key in config.get('phenotype', []) if key.startswith('behaviours.'))
+
+
+@jax.jit
+def _window_means(counts: jax.Array, histories: Dict) -> Dict:
+    """Reduce valid pre-update frames to one value per candidate and start."""
+    # Legacy archives can store the frame counts as floating point values.
+    counts = counts.astype(jnp.int32)
+    means = {'N': counts}
+    for name, history in histories.items():
+        # Collapse optional channel axes. Every history starts with [candidate, time, start].
+        values = history.reshape(*history.shape[:3], -1).mean(axis=-1)
+        width = min(NB_STATS_STEPS, values.shape[1])
+        offsets = jnp.arange(width)[None, :, None]
+        ends = counts[:, None, :]
+        indices = jnp.maximum(0, ends - width) + offsets
+        window = jnp.take_along_axis(values, indices, axis=1)
+        total = jnp.where(indices < ends, window, 0.).sum(axis=1)
+        means[name] = total / jnp.clip(counts, 1, width)
+    return means
+
+
+def _summarize(stats: Dict, descriptors: Tuple[str, ...]) -> Dict:
+    # Transfer only counts and descriptor means, once per pass.
+    return jax.device_get(_window_means(stats['N'], {name: stats[name] for name in descriptors}))
 
 
 def _initial_states(config: Dict, key: jax.Array) -> Tuple[jax.Array, jax.Array]:
@@ -175,7 +240,14 @@ def update_individuals(
     Returns:
         Updated Lenia individuals
     """
-    counts = np.asarray(stats['N'])
+    if not inds:
+        return []
+    descriptors = tuple(dict.fromkeys(name for ind in inds for name in _descriptor_names(ind.qd_config)))
+    return _apply_scores(inds, _summarize(stats, descriptors), fitness_coef)
+
+
+def _apply_scores(inds: List[LeniaIndividual], scores: Dict, fitness_coef: float) -> List[LeniaIndividual]:
+    counts = scores['N']
     for i, ind in enumerate(inds):
         end = int(counts[i].max())
         winners = np.flatnonzero(counts[i] == end).tolist()
@@ -184,11 +256,9 @@ def update_individuals(
 
         # Descriptors use only valid frames, independent of fitness scaling.
         if 'phenotype' in ind.qd_config:
-            start = max(0, end - NB_STATS_STEPS)
             config = ind.get_config()
             config['behaviours'] = {
-                name: float(values[i, start:end, winners[0]].mean()) if end else 0.0
-                for name, values in stats.items() if name != 'N'
+                name: float(values[i, winners[0]]) for name, values in scores.items() if name != 'N'
             }
             ind.features = [leniax_utils.get_param(config, key) for key in ind.qd_config['phenotype']]
 

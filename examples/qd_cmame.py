@@ -54,7 +54,9 @@ def run(omegaConf: DictConfig) -> None:
     optimizer = leniax_qd.build_optimizer(config)
     archive = optimizer.archive
     # And build the evaluation function
-    eval_fn = leniax_qd.build_eval_lenia_config_mem_optimized_fn(config)
+    eval_fn = leniax_qd.build_eval_lenia_config_mem_optimized_fn(
+        config, staged=config['algo'].get('staged', True), screening_steps=config['algo'].get('screening_steps', 144)
+    )
 
     # Finally we can launch the search
     # This function returns a new JAX PRNG key and the search metrics.

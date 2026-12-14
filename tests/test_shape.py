@@ -35,22 +35,28 @@ def test_degenerate_images_have_finite_bounded_signals():
     np.testing.assert_allclose(values['compactness'], [0, 1.05, 1.05])
 
 
-@pytest.mark.parametrize('requested', [(), ('compactness',), ('mass_speed', 'anisotropy')])
+@pytest.mark.parametrize('requested', [(), ('compactness',), ('mass_speed', 'anisotropy'), ('mass_density', 'inertia')])
 def test_descriptor_filter_preserves_legacy_carry_and_stopping_statistics(requested):
     cfg = {'R': 4, 'T': 10}, {'world_size': [16, 24]}
     rng = np.random.default_rng(5)
     cells = rng.random((3, 2, 16, 24), dtype=np.float32)
-    args = cells, cells, cells, np.array([[0, 0], [5, 1], [-7, 3]], np.int32), np.zeros((2, 3)), np.zeros(3)
+    args = cells, cells, cells, np.array([[0, 0], [5, 1], [-7, 3]], np.int32), np.zeros((2, 3)), np.arange(3, dtype=np.float32)
     full, *carry = statistics.build_compute_stats_fn(*cfg)(*args)
     selected, *next_carry = statistics.build_compute_stats_fn(*cfg, descriptors=requested)(*args)
     shape = shape_signals(cells.sum(axis=1), np)
-    assert not set(shape).intersection(full)
+    assert set(full) == {'mass', 'channel_mass', 'mass_volume', 'mass_density', 'mass_speed', 'inertia'}
+    np.testing.assert_array_equal(carry[-1], args[-1])
     assert set(selected) == {'mass', 'channel_mass', 'mass_volume', *requested}
     for key, result in selected.items():
         expected = shape[key] if key in shape else full[key]
         np.testing.assert_allclose(result, expected, atol=1e-5)
     for original, filtered in zip(carry, next_carry):
         np.testing.assert_array_equal(original, filtered)
+
+
+def test_unknown_descriptor_fails_before_simulation():
+    with pytest.raises(ValueError, match='growth_volume.*Available'):
+        statistics.build_compute_stats_fn({'R': 1, 'T': 10}, {'world_size': [4, 4]}, descriptors=['growth_volume'])
 
 
 def test_shape_descriptors_require_two_spatial_dimensions():

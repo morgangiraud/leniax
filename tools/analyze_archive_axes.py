@@ -27,8 +27,7 @@ from tools.replay_archive_axes import replay_checks
 AXES = {
     'd': ('mass_density', 0, 1), 'D': ('mass_density', .25, 1),
     'S': ('mass_speed', 0, 1), 'V': ('mass_volume', 0, 10),
-    'C': ('compactness', 0, 1.05), 'G': ('growth_density', .5, .75),
-    'M': ('mass', 0, 10), 'A': ('mass_growth_dist', 0, 1),
+    'C': ('compactness', 0, 1.05), 'M': ('mass', 0, 10),
 }
 PAIRS = ('dS', 'DS', 'dV', 'DV', 'dC', 'DC', 'VC', 'VS')
 REFERENCES = ('largest', 'roughness', 'area50', 'peak32', 'shift32', 'change64')
@@ -170,7 +169,7 @@ def report_cpu(windows, scores):
         print(name, *[np.round([spearmanr(b[name], v).statistic for v in (a[name], b['mass_density'], b['mass_volume'], b['mass_speed'])], 3)
                       for a, b in windows])
     print('Pair | fresh bins | % same cell for adjacent windows per run | % same cell over', len(i), 'pairs of fresh starts')
-    for pair in (*PAIRS, 'DM', 'DA', 'DG', 'VG', 'GC'):
+    for pair in (*PAIRS, 'DM'):
         print(pair, occupancy(first, pair), *[round(100 * np.mean((cells(a, pair) == cells(b, pair)).all(1)), 1) for a, b in [*windows, starts]])
 
 

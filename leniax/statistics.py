@@ -7,7 +7,10 @@ from typing import List, Dict, Callable, Tuple
 
 from .constant import EPSILON
 from .shape import shape_signals
-from .utils import center_world
+
+_STOPPING_STATS = frozenset({'mass', 'channel_mass', 'mass_volume'})
+_DEFAULT_STATS = _STOPPING_STATS | {'mass_density', 'mass_speed', 'inertia'}
+_SHAPE_STATS = frozenset({'compactness', 'anisotropy'})
 
 
 def build_compute_stats_fn(world_params: Dict, render_params: Dict, *, descriptors: Iterable[str] | None = None) -> Callable:
@@ -17,7 +20,7 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict, *, descripto
         world_params: World parameters.
         render_params: Render parameters.
         descriptors: Per-frame names to return alongside the three stopping
-            statistics. Omit to keep the original set of diagnostics. The
+            statistics. Omit to include density, centroid speed and inertia. The
             optional compactness and anisotropy measures sum mass over channels.
 
     Returns:
@@ -25,8 +28,12 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict, *, descripto
     """
 
     world_size = render_params['world_size']
-    requested = None if descriptors is None else frozenset(descriptors) | {'mass', 'channel_mass', 'mass_volume'}
-    include_shape = requested is not None and bool(requested & {'compactness', 'anisotropy'})
+    requested = _DEFAULT_STATS if descriptors is None else _STOPPING_STATS.union(descriptors)
+    unknown = requested - _DEFAULT_STATS - _SHAPE_STATS
+    if unknown:
+        raise ValueError(f"Unknown frame descriptors: {', '.join(sorted(unknown))}. "
+                         f"Available: {', '.join(sorted(_DEFAULT_STATS | _SHAPE_STATS))}")
+    include_shape = bool(requested & _SHAPE_STATS)
     if include_shape and len(world_size) != 2:
         raise ValueError('Compactness and anisotropy require a 2D world')
     R = world_params['R']
@@ -60,77 +67,36 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict, *, descripto
             potential: state of shape ``[N, C, world_dims...]``
             previous_total_shift_idx: state of shape ``[N, 2]``
             previous_mass_centroid: state of shape ``[2, N]``
-            previous_mass_angle: state of shape ``[N]``
+            previous_mass_angle: legacy callback state of shape ``[N]``, passed through unchanged
             dt: Time step of the current candidate. Defaults to the configured time step for direct callers.
 
         Returns:
-            A tuple containing the statistics dictionnary and other carry informations
+            The statistics, accumulated shift, residual centroid and legacy angle state.
         """
-        # cells: # [N, C, H, W]
-        # field: # [N, C, H, W]
-        # potential: # [N, C, H, W]
-
-        # https://en.wikipedia.org/wiki/Image_moment
-        # To avoid weird behaviours when species are crossing the frontiers, we need to compute stats
-        # from a centered world
-        centered_cells, centered_field, _ = center_world(cells, field, potential, previous_total_shift_idx, world_dims_axes)
-        positive_field = jnp.maximum(centered_field, 0)
+        # Keep each trajectory centered as it crosses periodic boundaries.
+        centered_cells = jax.vmap(lambda x, shift: jnp.roll(x, -shift, world_dims_axes))(cells, previous_total_shift_idx)
 
         m_00 = centered_cells.sum(axis=non_batch_dims_axes)  # [N]
-        g_00 = positive_field.sum(axis=non_batch_dims_axes)  # [N]
-
-        potential_volume = (potential > EPSILON).sum(axis=non_batch_dims_axes) / R**2  # [N]
-
-        channel_mass = centered_cells.sum(axis=world_dims_axes) / R**2  # [N, C]
-        mass = m_00 / R**2
-        mass_volume = (centered_cells > EPSILON).sum(axis=non_batch_dims_axes) / R**2  # [N]
-        mass_density = mass / (mass_volume + EPSILON)
-
-        growth = g_00 / R**2
-        growth_volume = (positive_field > EPSILON).sum(axis=non_batch_dims_axes) / R**2  # [N]
-        growth_density = growth / (growth_volume + EPSILON)
+        stats = {
+            'channel_mass': centered_cells.sum(axis=world_dims_axes) / R**2,
+            'mass': m_00 / R**2,
+            'mass_volume': (centered_cells > EPSILON).sum(axis=non_batch_dims_axes) / R**2,
+        }
 
         AX = centered_cells * centered_coords  # [nb_world_dims, N, C, world_dims...]
         MX = AX.sum(axis=non_batch_dims_axes)  # [nb_world_dims, N]
         mass_centroid = MX / (m_00 + EPSILON)
 
-        delta_mass = mass_centroid - previous_mass_centroid  # [nb_world_dims, N]
-        dist_m = jnp.linalg.norm(delta_mass, axis=0)  # [N]
-
-        mass_speed = dist_m / R / dt  # [N]
-        mass_angle = jnp.degrees(jnp.arctan2(delta_mass[1], delta_mass[0])) * (dist_m / R > 0.001)
-
-        mass_angle_speed = ((mass_angle - previous_mass_angle + 540) % 360 - 180) / dt  # [N]
-
-        GX = (positive_field * centered_coords).sum(axis=non_batch_dims_axes)  # [nb_world_dims, N]
-        growth_centroid = GX / (g_00 + EPSILON)
-        mass_growth_dist = jnp.linalg.norm(growth_centroid - mass_centroid, axis=0) / R
-
-        MX2 = (AX * centered_coords).sum(axis=non_batch_dims_axes)  # [nb_world_dims, N]
-        MuX2 = MX2 - mass_centroid * MX
-        mass2_centroid = MuX2 / (m_00**2 + EPSILON)
-        inertia = mass2_centroid.sum(axis=0)
-
-        stats = {
-            'channel_mass': channel_mass,
-            'mass': mass,
-            'mass_volume': mass_volume,
-            'mass_density': mass_density,
-            'growth': growth,
-            'growth_volume': growth_volume,
-            'growth_density': growth_density,
-            'mass_speed': mass_speed,
-            'mass_angle_speed': mass_angle_speed,
-            'mass_growth_dist': mass_growth_dist,
-            'inertia': inertia,
-            'potential_volume': potential_volume,
-        }
+        if 'mass_density' in requested:
+            stats['mass_density'] = stats['mass'] / (stats['mass_volume'] + EPSILON)
+        if 'mass_speed' in requested:
+            stats['mass_speed'] = jnp.linalg.norm(mass_centroid - previous_mass_centroid, axis=0) / R / dt
+        if 'inertia' in requested:
+            MX2 = (AX * centered_coords).sum(axis=non_batch_dims_axes)
+            stats['inertia'] = ((MX2 - mass_centroid * MX) / (m_00**2 + EPSILON)).sum(axis=0)
         if include_shape:
-            stats.update(shape_signals(cells.sum(axis=1), jnp))
-        if requested is not None:
-            # Filter inside jit so XLA can eliminate unused reductions while
-            # preserving the exact centering and carry for the stopping rules.
-            stats = {name: stats[name] for name in requested}
+            shape = shape_signals(cells.sum(axis=1), jnp)
+            stats.update({name: shape[name] for name in requested & _SHAPE_STATS})
 
         shift_idx = mass_centroid.astype(jnp.int32).T
         world_shape = jnp.array(cells.shape[2:], dtype=jnp.int32)
@@ -141,7 +107,7 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict, *, descripto
         # shifting errors
         mass_centroid = mass_centroid - mass_centroid.astype(jnp.int32)
 
-        return (stats, total_shift_idx, mass_centroid, mass_angle)
+        return (stats, total_shift_idx, mass_centroid, previous_mass_angle)
 
     return compute_stats
 

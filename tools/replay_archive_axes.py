@@ -3,43 +3,33 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 
 from leniax import atlas_replay, helpers, kernels, qd, runner, statistics
 from leniax.lenia import LeniaIndividual
 from leniax.map_elites import GridArchive
-from leniax.shape import shape_signals
 
 
 def _simulators(cfg):
     world, render = cfg['world_params'], cfg['render_params']
     kernel, mapping = kernels.get_kernels_and_mapping(cfg['kernels_params'], render['world_size'], 1, world['R'], True)
     update = helpers.build_update_fn(kernel.shape, mapping, 'v1', True, True)
-    compute = statistics.build_compute_stats_fn(world, render)
-
-    def with_shape(*args, dt):
-        stats, *rest = compute(*args, dt=dt)
-        stats['compactness'] = shape_signals(args[0][:, 0], jnp)['compactness']
-        return stats, *rest
+    names = ('mass_density', 'mass_volume', 'mass_speed', 'mass', 'inertia', 'compactness')
+    compute = statistics.build_compute_stats_fn(world, render, descriptors=names)
 
     @jax.jit
     def replay(cells, filters, params, weights, T):
         initial = runner._get_init_carry(cells[None], filters, params, weights, T)
 
         def step(carry, _):
-            old = carry['fn_params'][0]
-            carry, frame = runner._scan_fn(carry, None, update, with_shape)
-            new = carry['fn_params'][0]
-            frame['stats']['turnover'] = jnp.array([jnp.abs(old - new).sum() / (old.sum() + new.sum() + 1e-8)])
+            carry, frame = runner._scan_fn(carry, None, update, compute)
             return carry, frame['stats']
 
         _, stats = jax.lax.scan(step, initial, None, length=1280)
         count = statistics.check_heuristics(stats).sum()
         return count, {k: v[768:1024, 0].reshape(-1) for k, v in stats.items()}
 
-    names = ('mass_density', 'mass_volume', 'mass_speed', 'mass', 'inertia', 'growth_density', 'mass_growth_dist', 'compactness')
-    return kernel, replay, runner.build_run_until_failure(update, with_shape, 1024, names), names
+    return kernel, replay, runner.build_run_until_failure(update, compute, 1024, names), names
 
 
 def replay_checks(paths, workers=32):

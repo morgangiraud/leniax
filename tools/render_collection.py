@@ -339,23 +339,13 @@ def run() -> None:
             'mass_mean': 'Weight',
             'mass_volume_mean': 'Spread',
             'mass_speed_mean': 'Velocity',
-            'growth_mean': 'Ki',
-            'growth_volume_mean': 'Aura',
             'mass_density_mean': 'Robustness',
-            'mass_growth_dist_mean': 'Avoidance',
         }
         attributes_names = {
             'mass_mean': ['Fly', 'Feather', 'Welter', 'Cruiser', 'Heavy'],
             'mass_volume_mean': ['Demie', 'Standard', 'Magnum', 'Jeroboam', 'Balthazar'],
             'mass_speed_mean': ['Immovable', 'Unrushed', 'Swift', 'Turbo', 'Flash'],
-            'growth_mean': ['Kiai', 'Kiroku', 'Kiroku', 'Kihaku',
-                            'Hibiki'],  # Because there are only 4 variations, I double the second one
-            'growth_volume_mean': ['Etheric', 'Mental', 'Astral', 'Celestial', 'Spiritual'],
             'mass_density_mean': ['Aluminium', 'Iron', 'Steel', 'Tungsten', 'Vibranium'],
-            'mass_growth_dist_mean': ['Kawarimi', 'Shunshin', 'Raiton', 'Hiraishin', 'Kamui'],
-            # 'mass_angle_speed_mean': ['Very low', 'Low', 'Average', 'High', 'Very high'],
-            # 'inertia_mean': ['Very low', 'Low', 'Average', 'High', 'Very high'],
-            # 'growth_density_mean': ['Very low', 'Low', 'Average', 'High', 'Very high'],
         }
         for k in all_keys:
             if k not in attributes_names:

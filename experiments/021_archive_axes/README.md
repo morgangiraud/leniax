@@ -1,6 +1,6 @@
 # Choosing archive axes for Leniax
 
-**Use mass density × mass volume for a general archive. Test density × toroidal compactness when the goal is to separate shapes.** Keep centroid speed as a diagnostic. A change in the balance of two stationary masses can look like locomotion.
+**Density × volume gave the most consistent neighborhoods in the two original archives.** A change in the balance of two stationary masses can look like locomotion. The [follow-up searches](../022_behavioral_signals/README.md) tested motion directly and led to compactness × deformation as the default for open-ended discovery.
 
 ![Three projections of the same winners and five example patterns from the two searches](axes.png)
 
@@ -51,12 +51,10 @@ I replayed every archived winning start on CPU. Of 657 V and 429 S winners, 590 
 | `mass_density` | Mean intensity at occupied sites, computed per frame. Stable across windows (ρ = 0.991 V, 0.993 S). |
 | `mass_volume` | Number of sites above 10⁻⁷ divided by R². Stable (0.996, 0.994). The stopping rule allows up to 128 consecutive steps above 10. |
 | `mass`, `channel_mass` | Total intensity divided by R². Identical here with one channel. Mass follows volume closely (0.951, 0.875). |
-| `growth`, `growth_volume`, `potential_volume` | Positive field sum, extent of positive field and extent of positive potential, each scaled by R². All track volume (0.935–0.979). Growth describes the proposed positive field before clipping. |
-| `growth_density` | Mean positive field over positive sites. At bounds [0.50, 0.75], paired with compactness it gives 190 fresh bins, but only 24.8% same-bin agreement across starts and 38.8% V / 36.6% S across windows. D × volume gets 60.5% / 70.6% across windows. |
-| `mass_speed`, `mass_growth_dist` | Centroid path length per unit time and distance from mass to positive-growth centroid, both scaled by R. These correlate (0.852, 0.516). Both depend on how mass is distributed among bodies. |
-| `mass_angle_speed` | Signed, wrapped heading change with a minimum motion threshold. Window agreement is poor (0.066, 0.305). A signed average can cancel turns. |
+| `mass_speed` | Centroid path length per unit time, scaled by R. Useful for historical comparisons, sensitive to redistribution among bodies. |
 | `inertia` | Second central mass moment divided by squared mass. Temporally stable (0.989, 0.987), but combines intensity and spatial separation. |
-| Frame turnover, tested separately | Sum of absolute one-step changes divided by combined mass. Almost the inverse rank of density (−0.993, −0.994). |
+
+The [failed measurements](../failed_measurements/README.md) record the six retired statistics and the turnover experiment. The current replay script computes only the retained measures.
 
 ## Proposed shape signal
 
@@ -68,7 +66,7 @@ squared radius = (L / 2π)² (2 − |zₓ|² − |zᵧ|²)
 compactness    = effective area / (2π × squared radius)
 ```
 
-The [analysis implementation](../../tools/replay_archive_axes.py) guards zero denominators, clips each frame to [0, 1.05] and averages over the window. The ratio is invariant to translation across the world boundary. A small uniform disk scores near one. Widely separated bodies, long filaments and broad bands lower the score. The upper bound is empirical for this world size.
+The [shape implementation](../../leniax/shape.py) guards zero denominators, clips each frame to [0, 1.05] and averages over the window. The ratio is invariant to translation across the world boundary. A small uniform disk scores near one. Widely separated bodies, long filaments and broad bands lower the score. The upper bound is empirical for this world size.
 
 Compactness has weak rank correlation with density (−0.057 V, −0.213 S) and strong CPU window agreement (0.992, 0.984). **All 243 distinct trajectories below 0.20 had multiple bright components at each of four sampled times.** There were 467 multipart trajectories at the midpoint, so the threshold catches only part of that class. Keep it as a continuous descriptor. A hard cutoff could discard interesting interactions.
 

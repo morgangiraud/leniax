@@ -25,6 +25,7 @@ from . import runner as leniax_runner
 from . import helpers as leniax_helpers
 from . import kernels as leniax_kernels
 from . import initializations as leniax_init
+from .constant import NB_STATS_STEPS
 from .lenia import LeniaIndividual
 from .statistics import build_compute_stats_fn
 
@@ -78,6 +79,22 @@ def build_eval_lenia_config_mem_optimized_fn(qd_config: Dict, fitness_coef: floa
     return eval_lenia_config_mem_optimized
 
 
+def _initial_states(config: Dict, key: jax.Array) -> Tuple[jax.Array, jax.Array]:
+    starts = config['run_params']['nb_init_search']
+    if starts < 1:
+        raise ValueError("At least one initialization is required")
+    channels = config['world_params']['nb_channels']
+    size = config['render_params']['world_size']
+    initialize = leniax_init.register[config['algo']['init_slug']]
+    key, noise = initialize(key, starts * channels, size, config['world_params']['R'], config['kernels_params'][0]['gf_params'])
+    return key, noise.reshape((starts, channels, *size))
+
+
+def replay_initial_states(config: Dict) -> Tuple[jax.Array, jax.Array]:
+    """Recreate the complete batch so each stored winning index selects its original state."""
+    return _initial_states(config, jnp.asarray(config['algo']['init_rng_key'], dtype=jnp.uint32))
+
+
 def get_dynamic_args(
     qd_config: Dict,
     leniax_sols: List[LeniaIndividual],
@@ -101,11 +118,6 @@ def get_dynamic_args(
     render_params = qd_config['render_params']
     world_size = render_params['world_size']
 
-    run_params = qd_config['run_params']
-    nb_init_search = run_params['nb_init_search']
-
-    init_slug = qd_config['algo']['init_slug']
-
     all_cells0 = []
     all_Ks = []
     all_gf_params = []
@@ -119,11 +131,7 @@ def get_dynamic_args(
         gf_params = mapping.get_gf_params()
         kernels_weight_per_channel = mapping.get_kernels_weight_per_channel()
 
-        nb_init = nb_channels * nb_init_search
-        rng_key, noises = leniax_init.register[init_slug](
-            ind.rng_key, nb_init, world_size, R, kernels_params[0]['gf_params']
-        )
-        cells0 = noises.reshape([nb_init_search, nb_channels] + world_size)
+        rng_key, cells0 = _initial_states(config, ind.rng_key)
 
         all_cells0.append(cells0)
         all_Ks.append(K)
@@ -164,27 +172,24 @@ def update_individuals(
         fitness_coef: Multiply all returned fitness by this coefficient before ranking (mainly used to negate raw fitness values)
 
     Returns:
-        Lpdate Lenia individuals
+        Updated Lenia individuals
     """
-    Ns = stats['N']
-    all_best_init_idx = jnp.argmax(Ns, axis=1)
-    all_max_N = jnp.max(Ns, axis=1)
-    all_fitness = fitness_coef * all_max_N
-
+    counts = np.asarray(stats['N'])
     for i, ind in enumerate(inds):
-        best_init_idxs = jnp.concatenate(jnp.where(Ns[i] == all_max_N[i]))
-        ind.set_init_props(ind.rng_key, best_init_idxs.tolist())
-        ind.fitness = all_fitness[i]
+        end = int(counts[i].max())
+        winners = np.flatnonzero(counts[i] == end).tolist()
+        ind.set_init_props(ind.rng_key, winners)
+        ind.fitness = float(fitness_coef * end)
 
-        tmp_config = ind.get_config()
-        tmp_config['behaviours'] = {}
+        # Descriptors use only valid frames, independent of fitness scaling.
         if 'phenotype' in ind.qd_config:
-            ns = max(int(ind.fitness), 128)
-            for k in stats.keys():
-                if k == 'N':
-                    continue
-                tmp_config['behaviours'][k] = stats[k][i, ns - 128:ns, all_best_init_idx[i]].mean()
-            ind.features = [leniax_utils.get_param(tmp_config, key_string) for key_string in ind.qd_config['phenotype']]
+            start = max(0, end - NB_STATS_STEPS)
+            config = ind.get_config()
+            config['behaviours'] = {
+                name: float(values[i, start:end, winners[0]].mean()) if end else 0.0
+                for name, values in stats.items() if name != 'N'
+            }
+            ind.features = [leniax_utils.get_param(config, key) for key in ind.qd_config['phenotype']]
 
     return inds
 
@@ -387,18 +392,7 @@ def render_found_lenia(enum_lenia: Tuple[int, LeniaIndividual]):
     config = lenia.get_config()
 
     if 'init_rng_key' in config['algo']:
-        init_slug = config['algo']['init_slug']
-        init_rng_key = jnp.array(config['algo']['init_rng_key'], dtype=jnp.uint32)
-        rng_key, noises = leniax_init.register[init_slug](
-            init_rng_key,
-            config['run_params']['nb_init_search'] * config['world_params']['nb_channels'],
-            config['render_params']['world_size'],
-            config['world_params']['R'],
-            config['kernels_params'][0]['gf_params']
-        )
-        init_noises_shape = [config['run_params']['nb_init_search'], config['world_params']['nb_channels']
-                             ] + config['render_params']['world_size']
-        init_noises = noises.reshape(init_noises_shape)
+        rng_key, init_noises = replay_initial_states(config)
 
         for idx in config['algo']['best_init_idxs']:
             save_dir = os.path.join(os.getcwd(), f"c-{padded_id}", str(idx).zfill(2))
@@ -412,6 +406,9 @@ def render_found_lenia(enum_lenia: Tuple[int, LeniaIndividual]):
             start_time = time.time()
             rng_key, subkey = jax.random.split(rng_key)
             all_cells, _, _, stats_dict = leniax_helpers.init_and_run(subkey, config, use_init_cells=True, with_jit=True, fft=True, stat_trunc=True)
+            if not len(all_cells):
+                logging.info('No valid frames for this initial state.')
+                continue
             all_cells = all_cells[:, 0]
             total_time = time.time() - start_time
 

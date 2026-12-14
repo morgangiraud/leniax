@@ -2,6 +2,7 @@
 .. highlight:: python
 """
 import functools
+import inspect
 
 import jax
 from jax import vmap, pmap, lax, jit
@@ -10,7 +11,6 @@ import jax.numpy as jnp
 from typing import Callable, Dict, Tuple
 
 from . import statistics as leniax_stat
-from .constant import EPSILON, START_CHECK_STOP
 
 
 def run(
@@ -36,7 +36,7 @@ def run(
         K: Stacked Kernels (shape depends on convolution implementation)
         gf_params: Growth function parameters ``[nb_kernels, params_shape...]``
         kernels_weight_per_channel: Kernels weight used in the average function ``[nb_channels, nb_kernels]``
-        dt: Update rate ``[1]``
+        T: Inverse time step
         max_run_iter: Maximum number of simulation iterations
         R: Main kernel Resolution
         update_fn: Function used to compute the new cell state
@@ -44,76 +44,35 @@ def run(
         stat_trunc: Set to ``True`` to truncate run based on its statistics
 
     Returns:
-        A 5-tuple of arrays representing a jax PRNG key, the updated cells state,
-        the used potential and used field and statistics
+        Cells, fields, potentials and statistics. ``N`` counts valid pre-update frames,
+        including the last frame when the simulation reaches the iteration limit.
     """
 
     assert max_run_iter > 0, f"max_run_iter must be positive, value given: {max_run_iter}"
     assert cells.shape[0] == 1
-    # cells shape: [N=1, C, dims...]
-    N = 1
-    nb_world_dims = cells.ndim - 2
-
-    all_cells = [cells]
-    all_fields = []
-    all_potentials = []
-    all_stats = []
-    init_mass = cells.sum()
-
-    previous_mass = init_mass
-    previous_sign = jnp.zeros(N, dtype=jnp.int32)
-    counters = leniax_stat.init_counters(N)
-    should_continue = jnp.ones(N, dtype=jnp.int32)
-    total_shift_idx = jnp.zeros([N, nb_world_dims], dtype=jnp.int32)
-    mass_centroid = jnp.zeros([nb_world_dims, N], dtype=jnp.int32)
-    mass_angle = jnp.zeros([N], dtype=jnp.int32)
-    subkeys = jax.random.split(rng_key, max_run_iter)
-    for current_iter in range(max_run_iter):
-        new_cells, field, potential = update_fn(subkeys[current_iter], cells, K, gf_params, kernels_weight_per_channel, 1. / T)
-
-        stat_t, total_shift_idx, mass_centroid, mass_angle = compute_stats_fn(
-            cells, field, potential, total_shift_idx, mass_centroid, mass_angle
-        )
-
-        cells = new_cells
-        all_cells.append(cells)
-        all_fields.append(field)
-        all_potentials.append(potential)
-        all_stats.append(stat_t)
-
-        mass = stat_t['mass']
-        cond = leniax_stat.min_mass_heuristic(EPSILON, mass)
-        should_continue_cond = cond
-        cond = leniax_stat.max_mass_heuristic(init_mass, mass)
-        should_continue_cond *= cond
-
-        sign = jnp.sign(mass - previous_mass)
-        monotone_counter = counters['nb_monotone_step']
-        cond, counters['nb_monotone_step'] = leniax_stat.monotonic_heuristic(sign, previous_sign, monotone_counter)
-        should_continue_cond *= cond
-
-        mass_volume = stat_t['mass_volume']
-        mass_volume_counter = counters['nb_max_volume_step']
-        cond, counters['nb_max_volume_step'] = leniax_stat.mass_volume_heuristic(mass_volume, mass_volume_counter)
-        should_continue_cond *= cond
-
-        should_continue *= should_continue_cond
-
-        # We avoid dismissing a simulation during the init period
-        if stat_trunc is True and current_iter >= START_CHECK_STOP and should_continue == 0:
+    carry = _get_init_carry(cells, K, gf_params, kernels_weight_per_channel, T)
+    frames = []
+    stop_state = None
+    valid_frames = []
+    for subkey in jax.random.split(rng_key, max_run_iter):
+        carry, frame = _scan_fn(carry, subkey, update_fn, compute_stats_fn, keep_intermediary_data=True)
+        frames.append(frame)
+        stats = frame['stats']
+        if stop_state is None:
+            stop_state = leniax_stat.init_heuristics(stats['mass'], stats['channel_mass'])
+        stop_state, valid = leniax_stat.step_heuristics(stop_state, stats)
+        valid_frames.append(valid[0])
+        if stat_trunc and not valid[0]:
             break
 
-    # To keep the same number of elements per array
-    all_cells.pop()
-
-    all_cells_jnp = jnp.array(all_cells)
-    all_fields_jnp = jnp.array(all_fields)
-    all_potentials_jnp = jnp.array(all_potentials)
-
-    stats_dict = leniax_stat.stats_list_to_dict(all_stats)
-    stats_dict['N'] = jnp.array(current_iter)
-
-    return all_cells_jnp, all_fields_jnp, all_potentials_jnp, stats_dict
+    # Stack before slicing so an invalid first frame still gives correctly shaped empty arrays.
+    ys = tree_map(lambda *parts: jnp.stack(parts), *frames)
+    count = jnp.stack(valid_frames).sum()
+    if stat_trunc:
+        end = int(count)
+        ys = tree_map(lambda values: values[:end], ys)
+    ys['stats']['N'] = count
+    return ys['cells'], ys['field'], ys['potential'], ys['stats']
 
 
 @functools.partial(jit, static_argnums=(6, 7, 8, 9))
@@ -140,7 +99,7 @@ def run_scan(
         K: Stacked Kernels ``[kernel_shape...]``
         gf_params: Growth function parameters ``[nb_kernels, params_shape...]``
         kernels_weight_per_channel: Kernels weight used in the average function ``[nb_channels, nb_kernels]``
-        dt: Update rate ``[1]``
+        T: Inverse time step
         max_run_iter: Maximum number of simulation iterations
         R: Main kernel Resolution
         update_fn: Function used to compute the new cell state
@@ -196,7 +155,7 @@ def run_scan_mem_optimized(
         compute_stats_fn: Function used to compute the statistics
 
     Returns:
-        A 3-tuple representing a jax PRNG key, the simulations statistics and final cells states
+        A pair containing the simulation statistics and final cell states.
     """
     init_carry = _get_init_carry(cells0, K, gf_params, kernels_weight_per_channel, T)
     fn: Callable = functools.partial(
@@ -250,7 +209,7 @@ def run_scan_mem_optimized_pmap(
         compute_stats_fn: Function used to compute the statistics
 
     Returns:
-        A 3-tuple representing a jax PRNG key, the simulations statistics and final cells states
+        A pair containing the simulation statistics and final cell states.
     """
     init_carry = _get_init_carry(cells0, K, gf_params, kernels_weight_per_channel, T)
     fn: Callable = functools.partial(
@@ -292,7 +251,6 @@ def _get_init_carry(
     return init_carry
 
 
-@functools.partial(jit, static_argnums=(2, 3, 4, 5))
 def _scan_fn(
     carry: Dict,
     x_rng_key: jnp.ndarray,
@@ -301,17 +259,20 @@ def _scan_fn(
     keep_intermediary_data: bool = False,
     keep_all_timesteps: bool = True,
 ) -> Tuple[Dict, Dict]:
-    """Update function used in the scan implementation"""
-
+    """One pre-update frame, compiled by lax.scan or called directly by the Python runner."""
     cells, K, gf_params, kernels_weight_per_channel, T = carry['fn_params']
-    new_cells, field, potential = update_fn(x_rng_key, cells, K, gf_params, kernels_weight_per_channel, 1. / T)
+    dt = 1. / T
+    new_cells, field, potential = update_fn(x_rng_key, cells, K, gf_params, kernels_weight_per_channel, dt)
 
     stat_props = carry['stats_properties']
     total_shift_idx = stat_props['total_shift_idx']
     mass_centroid = stat_props['mass_centroid']
     mass_angle = stat_props['mass_angle']
+    # Older custom callbacks only accept six positional arguments. This check runs
+    # at trace time in compiled runners, while dt stays dynamic for each candidate.
+    kwargs = {'dt': dt} if 'dt' in inspect.signature(compute_stats_fn).parameters else {}
     stats, total_shift_idx, mass_centroid, mass_angle = compute_stats_fn(
-        cells, field, potential, total_shift_idx, mass_centroid, mass_angle
+        cells, field, potential, total_shift_idx, mass_centroid, mass_angle, **kwargs
     )
 
     new_carry = {

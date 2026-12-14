@@ -179,14 +179,21 @@ def init_and_run(
         all_cells, all_fields, all_potentials, stats_dict = leniax_runner.run(
             rng_key, cells, K, gf_params, kernels_weight_per_channel, T, max_run_iter, R, update_fn, compute_stats_fn, stat_trunc
         )  # [nb_iter, nb_init, C, world_dims...]
-    stats_dict = {k: v.squeeze() for k, v in stats_dict.items()}
+    if stat_trunc:
+        if cells.shape[0] != 1:
+            raise ValueError("Truncation requires a single initialization")
+        end = int(stats_dict['N'].item())
+        all_cells, all_fields, all_potentials = all_cells[:end], all_fields[:end], all_potentials[:end]
 
-    if stat_trunc is True:
-        all_cells = all_cells[:int(stats_dict['N'])]  # [nb_iter, C, world_dims...]
-        all_fields = all_fields[:int(stats_dict['N'])]
-        all_potentials = all_potentials[:int(stats_dict['N'])]
+    return all_cells, all_fields, all_potentials, format_stats(stats_dict, len(all_cells))
 
-    return all_cells, all_fields, all_potentials, stats_dict
+
+def format_stats(stats: Dict, frames: int) -> Dict:
+    """Align statistic histories with the returned cells, preserving even a single time step."""
+    return {
+        k: v.squeeze() if k == 'N' else v[:frames].squeeze(axis=tuple(i for i in range(1, v.ndim) if v.shape[i] == 1))
+        for k, v in stats.items()
+    }
 
 
 def multi_init_and_run(rng_key, main_config, configs, use_init_cells, fft):
@@ -268,7 +275,9 @@ def search_for_mutation(
     max_run_iter = run_params['max_run_iter']
 
     best_run = {}
-    current_max = 0
+    if nb_mut_search < 1 or nb_scale_for_stability < 1:
+        raise ValueError("Mutation attempts and scale count must be positive")
+    current_max = -1
     nb_genes = len(config['genotype'])
     rng_key, *subkeys = jax.random.split(rng_key, nb_mut_search * nb_genes + 1)
     for i in range(nb_mut_search):
@@ -313,7 +322,7 @@ def search_for_mutation(
         if total_iter_done >= max_run_iter * nb_scale_for_stability:
             break
 
-    return best_run, i
+    return best_run, i + 1
 
 
 def search_for_init(
@@ -348,6 +357,8 @@ def search_for_init(
     nb_init_search = run_params['nb_init_search']
     max_run_iter = run_params['max_run_iter']
 
+    if nb_init_search < 1:
+        raise ValueError("At least one initialization is required")
     init_slug = config['algo']['init_slug']
 
     K, mapping = leniax_kernels.get_kernels_and_mapping(kernels_params, world_size, nb_channels, R, fft)
@@ -366,7 +377,7 @@ def search_for_init(
     all_cells0_jnp = jnp.array(all_cells0_l, dtype=jnp.float32)
 
     best_run = {}
-    current_max = 0
+    current_max = -1
     subkeys = jax.random.split(rng_key, nb_init_search)
     for i in range(nb_init_search):
         all_cells, _, _, all_stats = leniax_runner.run_scan(
@@ -392,7 +403,7 @@ def search_for_init(
         if nb_iter_done >= max_run_iter:
             break
 
-    return best_run, i
+    return best_run, i + 1
 
 
 ###

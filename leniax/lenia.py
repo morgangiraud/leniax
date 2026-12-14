@@ -48,7 +48,7 @@ class LeniaIndividual(object):
                 leniax_utils.get_param(self.qd_config, gene['key'])
 
     def set_init_props(self, rng_key: jax.Array, best_init_idxs: List[int]):
-        self.qd_config['algo']['init_rng_key'] = rng_key.tolist()  # type: ignore
+        self.qd_config['algo']['init_rng_key'] = jax.random.key_data(rng_key).tolist()
         self.qd_config['algo']['best_init_idxs'] = best_init_idxs
 
     def set_cells(self, cells: str):
@@ -67,7 +67,11 @@ class LeniaIndividual(object):
             assert len(raw_values) == len(genotype)
 
             to_update = get_update_config(genotype, raw_values)
-            config = update_config(self.qd_config, to_update)
+            # Set only the selected genes, preserving the rest of each parameter vector.
+            config = copy.deepcopy(self.qd_config)
+            for gene in genotype:
+                key = gene['key']
+                leniax_utils.set_param(config, key, leniax_utils.get_param(to_update, key))
         else:
             config = self.qd_config
 
@@ -117,10 +121,9 @@ def get_update_config(genotype: Dict, raw_values: List) -> Dict:
             val = float(linear_scale(raw_val, domain))
         elif val_type == 'int':
             d = (domain[0], domain[1] + 1)
-            val = int(linear_scale(raw_val, d) - 0.5)
+            val = min(domain[1], domain[0] + int(raw_val * (d[1] - d[0])))
         elif val_type == 'choice':
-            d = (0, len(domain))
-            val = domain[int(linear_scale(raw_val, d) - 0.5)]
+            val = domain[min(len(domain) - 1, int(raw_val * len(domain)))]
         else:
             raise ValueError(f"type {val_type} unknown")
         leniax_utils.set_param(to_update, key_str, val)

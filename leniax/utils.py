@@ -145,7 +145,7 @@ def update_config_v1_v2(config: Dict) -> Dict:
     if get_state_fn_slug == 'v1':
         config['algo']['init_slug'] = 'perlin'
     elif get_state_fn_slug == 'v2':
-        config['algo']['init_slug'] = 'perlin_local'
+        config['algo']['init_slug'] = 'cropped_perlin'
     config['algo']['init_param'] = []
 
     return config

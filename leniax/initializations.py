@@ -23,7 +23,7 @@ def random_uniform(rng_key: jax.Array, nb_init: int, world_size: List[int], R: f
     """
     rng_key, subkey = jax.random.split(rng_key)
 
-    rand_shape = [nb_init] + world_size
+    rand_shape = [nb_init, 1] + world_size
     maxvals = jnp.linspace(0.4, 1., nb_init)[:, jnp.newaxis, jnp.newaxis, jnp.newaxis]
     cells = jax.random.uniform(subkey, rand_shape, minval=0, maxval=maxvals)
 
@@ -53,7 +53,7 @@ def perlin(
         The new rng_key and initial states
     """
     kernel_radius = math.ceil(R)
-    res = [world_size[0] // (kernel_radius * 3), world_size[1] // (kernel_radius * 2)]
+    res = [max(1, world_size[0] // (kernel_radius * 3)), max(1, world_size[1] // (kernel_radius * 2))]
     min_mean_bound = gf_params[0]
     max_mean_bound = min(1, 3 * min_mean_bound)
     scaling = jnp.array([min_mean_bound + i / nb_init * (max_mean_bound - min_mean_bound) for i in range(nb_init)],
@@ -100,16 +100,12 @@ def cropped_perlin(
 
     kernel_radius = math.ceil(R)
     size = kernel_radius * 2
-    pad_left = (128 - size) // 2
-    if pad_left * 2 + size != 128:
-        pad_right = pad_left + 1
-    else:
-        pad_right = pad_left
-    init_cells = jnp.pad(
-        init_cells[:, :, 24:24 + size, 24:24 + size], ((0, 0), (0, 0), (pad_left, pad_right), (pad_left, pad_right)),
-        mode='constant',
-        constant_values=(0, 0)
-    )
+    # Retain the historical source patch on 128x128 grids, including for archive replay.
+    height, width = (min(size, extent) for extent in world_size)
+    y, x = min(24, world_size[0] - height), min(24, world_size[1] - width)
+    patch = init_cells[:, :, y:y + height, x:x + width]
+    top, left = (world_size[0] - height) // 2, (world_size[1] - width) // 2
+    init_cells = jnp.zeros_like(init_cells).at[:, :, top:top + height, left:left + width].set(patch)
 
     init_cells = make_array_compressible(init_cells)
 
@@ -120,4 +116,5 @@ register: Dict[str, Callable] = {
     'random_uniform': random_uniform,
     'perlin': perlin,
     'cropped_perlin': cropped_perlin,
+    'perlin_local': cropped_perlin,  # legacy v2 archives
 }

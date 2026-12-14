@@ -29,7 +29,7 @@ absl_logging.set_verbosity(absl_logging.ERROR)
 ###
 cdir = os.path.dirname(os.path.realpath(__file__))
 config_path = os.path.join(cdir, '..', 'conf', 'species', '2d', '1c-1k')
-config_name = "config_init_search"
+config_name = "wanderer"
 
 
 @hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
@@ -56,11 +56,15 @@ def search(omegaConf: DictConfig) -> None:
     # For more information check the documentaton.
     logging.info("Search: start.")
     start_time = time.time()
+    config['run_params'].setdefault('nb_mut_search', config['run_params'].get('nb_init_search', 128))
     best, nb_mut_done = leniax_helpers.search_for_mutation(
         rng_key, config, nb_scale_for_stability=1, use_init_cells=True, fft=True
     )
+    if not best['N']:
+        logging.info("No valid mutations found.")
+        return
     all_cells = best['all_cells'][:int(best['N'])]
-    stats_dict = {k: v.squeeze() for k, v in best['all_stats'].items()}
+    stats_dict = leniax_helpers.format_stats(best['all_stats'], len(all_cells))
     logging.info(f"Search: stop. {nb_mut_done} mutations tested in {time.time() - start_time:.2f}.")
     logging.info(f"Search: best run length: {best['N']}")
 

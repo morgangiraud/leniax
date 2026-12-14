@@ -107,3 +107,54 @@ class TestQD(unittest.TestCase):
         assert len(new_inds) == 2
         assert new_inds[0].fitness == 3
         assert new_inds[1].fitness == 4
+
+
+def test_valid_descriptor_window_and_ties():
+    import jax
+
+    config = {'algo': {}, 'phenotype': ['behaviours.mass']}
+    inds = [LeniaIndividual(config, jax.random.key(i)) for i in range(3)]
+    mass = jnp.full((3, 150, 3), jnp.nan)
+    mass = mass.at[0, :2, 1].set(jnp.array([1., 3.]))
+    mass = mass.at[1, 2:130, 2].set(4.)
+    stats = {'N': jnp.array([[1, 2, 2], [10, 20, 130], [0, 0, 0]]), 'mass': mass}
+
+    leniax_qd.update_individuals(inds, stats, fitness_coef=-2.)
+    assert [ind.fitness for ind in inds] == [-4, -260, 0]
+    assert [ind.features for ind in inds] == [[2.], [4.], [0.]]
+    assert [ind.qd_config['algo']['best_init_idxs'] for ind in inds] == [[1, 2], [2], [0, 1, 2]]
+
+
+def test_replay_winning_start():
+    import jax
+    from leniax import helpers
+
+    with initialize(config_path='fixtures', version_base='1.3'):
+        config = leniax_utils.get_container(compose(config_name="orbium-test"), fixture_dir)
+    config['run_params'].update(nb_init_search=3, max_run_iter=8)
+    ind = LeniaIndividual(config, jax.random.PRNGKey(1))
+    _, args = leniax_qd.get_dynamic_args(config, [ind])
+    leniax_qd.update_individuals([ind], {'N': jnp.array([[1, 2, 8]])})
+    winner = ind.get_config()
+    _, starts = leniax_qd.replay_initial_states(winner)
+    winner['run_params']['init_cells'] = starts[winner['algo']['best_init_idxs'][0]]
+    cells, _, _, stats = helpers.init_and_run(ind.rng_key, winner, stat_trunc=True)
+    np.testing.assert_array_equal(cells[0, 0], args[0][0, 2])
+    assert not np.array_equal(cells[0, 0], args[0][0, 0])
+    assert stats['N'] == ind.fitness
+
+
+def test_partial_gene_update_and_discrete_endpoints():
+    config = {
+        'kernels_params': [{'gf_params': [0.2, 0.04]}],
+        'world_params': {'T': 10, 'kind': 'a'},
+        'genotype': [
+            {'key': 'kernels_params.0.gf_params.1', 'domain': [0., 1.], 'type': 'float'},
+            {'key': 'world_params.T', 'domain': [2, 4], 'type': 'int'},
+            {'key': 'world_params.kind', 'domain': ['a', 'b'], 'type': 'choice'},
+        ],
+    }
+    for val, expected in [(0., (2, 'a')), (0.5, (3, 'b')), (1., (4, 'b'))]:
+        updated = LeniaIndividual(config, None, [0.3, val, val]).get_config()
+        assert updated['kernels_params'][0]['gf_params'] == [0.2, 0.3]
+        assert updated['world_params'] == dict(zip(['T', 'kind'], expected))

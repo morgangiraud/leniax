@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from typing import List, Dict, Tuple, Callable, Optional
 import jax.numpy as jnp
 
-from . import utils as leniax_utils
 from .kernel_functions import register as kf_register
 
 
@@ -63,6 +62,17 @@ class KernelMapping(object):
         return jnp.array(self.kernels_weight_per_channel, dtype=jnp.float32)
 
 
+def _pad_centered(kernel: jnp.ndarray, spatial_shape: Tuple[int, ...]) -> jnp.ndarray:
+    """Align the sample at size // 2 with the origin of the padded grid."""
+    padding = [(0, 0)]
+    for extent, size in zip(spatial_shape, kernel.shape[1:]):
+        if size > extent:
+            raise ValueError(f"Kernel shape {kernel.shape[1:]} exceeds grid {spatial_shape}")
+        left = extent // 2 - size // 2
+        padding.append((left, extent - size - left))
+    return jnp.pad(kernel, padding)
+
+
 def get_kernels_and_mapping(
     kernels_params: List,
     world_size: List[int],
@@ -70,12 +80,11 @@ def get_kernels_and_mapping(
     R: float,
     fft: bool = True,
 ) -> Tuple[jnp.ndarray, KernelMapping]:
-    """Contruxt the kernel array and the associated mapping
+    """Construct the kernel array and the associated mapping.
 
-    Build the kernel and the mapping used in the update function by JAX.
-    To take advantages of JAX vmap and conv_generalized function, we stack all kernels
-    and keep track of the kernel graph in mapping:
-    - Each kernel is applied to one channel and the result is added to one other channel
+    Both backends compute circular convolution with kernel origin at
+    ``size // 2`` on each axis. The returned arrays are backend-specific.
+    Spatial kernels are reversed for JAX's cross-correlation primitive.
 
     Args:
         kernels_params: Kernels parameters.
@@ -86,19 +95,16 @@ def get_kernels_and_mapping(
     """
     kernels_list = []
     mapping = KernelMapping(nb_channels, len(kernels_params))
-    # We need to sort those kernels_params to make sure kernels_weight_per_channel is in the right order
-    kernels_params.sort(key=lambda d: d['c_in'])
-    for kernel_idx, param in enumerate(kernels_params):
-        k = register[param['k_slug']](R, param['k_params'], param['kf_slug'], param['kf_params'])
-        padding = [[0, 0]]
-        for ws, ks in zip(world_size, k.shape[1:]):
-            pad_needed = ws - ks
-            if pad_needed % 2 == 0:
-                pad = [(ws - ks) // 2, (ws - ks) // 2]
-            else:
-                pad = [(ws - ks) // 2, (ws - ks) // 2 + 1]
-            padding.append(pad)
-        kernels_list.append(jnp.pad(k, padding))
+    # Group filters by input channel without reordering the caller's configuration.
+    for kernel_idx, param in enumerate(sorted(kernels_params, key=lambda d: d['c_in'])):
+        kernel_fn = register[param['k_slug']]
+        k = kernel_fn(R, param['k_params'], param['kf_slug'], param['kf_params'])
+        if k.ndim != len(world_size) + 1 or k.shape[0] != 1:
+            raise ValueError(f"Expected a single-channel kernel for grid {world_size}, got shape {k.shape}")
+        if not fft and kernel_fn is circle_2d:
+            # The outer row and column at -radius are zero by construction.
+            k = k[:, 1:, 1:]
+        kernels_list.append(k)
 
         channel_in = param["c_in"]
         mapping.cin_kernels[channel_in].append(kernel_idx)
@@ -110,14 +116,17 @@ def get_kernels_and_mapping(
         channel_out = param["c_out"]
         mapping.kernels_weight_per_channel[channel_out][kernel_idx] = param["h"]
 
-    # ! vstack concantenate on the first dimension
-    # Currently it works, because we only considere 1-channel kernels
-    kernels = jnp.vstack(kernels_list)  # [nb_kernels, H, W]
-    if fft is False:
-        kernels = leniax_utils.crop_zero(kernels)  # [nb_kernels, K_h=max_k_h, K_w=max_k_w]
-
-    K_h = kernels.shape[-2]
-    K_w = kernels.shape[-1]
+    axes = tuple(range(-1, -len(world_size) - 1, -1))
+    if fft:
+        spatial_shape = tuple(world_size)
+    else:
+        # Odd support keeps the origin fixed under reversal. Keep interior zeros
+        # and unequal margins intact, even for sparse directional filters.
+        spatial_shape = tuple(2 * max(k.shape[axis] // 2 for k in kernels_list) + 1
+                              for axis in range(1, len(world_size) + 1))
+    kernels = jnp.vstack([_pad_centered(k, spatial_shape) for k in kernels_list])
+    if not fft:
+        kernels = jnp.flip(kernels, axis=axes)
 
     max_k_per_channel = max(map(len, mapping.cin_kernels))
     kernels_per_channel = []
@@ -126,26 +135,22 @@ def get_kernels_and_mapping(
         if len(cin_kernel_list):
             K_tmp = kernels[jnp.array(cin_kernel_list)]  # [O=nb_kernel_per_channel, K_h, K_w]
         else:
-            K_tmp = jnp.zeros([0, K_h, K_w])
+            K_tmp = jnp.zeros((0, *spatial_shape), dtype=kernels.dtype)
 
         # We create the mask
         nb_k = K_tmp.shape[0]
         nb_missing = max_k_per_channel - nb_k
         true_channels += [True] * nb_k + [False] * nb_missing
         if nb_missing > 0:
-            K_tmp = jnp.vstack([K_tmp, jnp.zeros([nb_missing, K_h, K_w])])  # [O=max_k_per_channel, K_h, K_w]
+            K_tmp = jnp.vstack([K_tmp, jnp.zeros((nb_missing, *spatial_shape), dtype=kernels.dtype)])
 
         K_tmp = K_tmp[:, jnp.newaxis, ...]  # [O=max_k_per_channel, I=1, K_h, K_w]
         kernels_per_channel.append(K_tmp)
-    if bool(jnp.prod(jnp.array(true_channels))) is True:
-        mapping.true_channels = None
-    else:
-        mapping.true_channels = true_channels
+    mapping.true_channels = None if all(true_channels) else true_channels
 
     if fft is True:
-        axes = list(range(-1, -len(world_size) - 1, -1))
         K = jnp.stack(kernels_per_channel)[jnp.newaxis, :, :, 0, ...]  # [1, nb_channels, max_k_per_channel, H, W]
-        K = jnp.fft.fftshift(K, axes=axes)
+        K = jnp.fft.ifftshift(K, axes=axes)
         K = jnp.fft.fftn(K, axes=axes)
         assert K.shape[0] == 1
         assert K.shape[1] == nb_channels

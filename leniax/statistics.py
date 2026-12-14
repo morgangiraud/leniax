@@ -8,7 +8,7 @@ from .utils import center_world
 
 
 def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
-    """Construct the conpute_statistics function
+    """Build a function that computes per-frame statistics.
 
     Args:
         world_params: World parameters dictrionnary.
@@ -20,7 +20,7 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
 
     world_size = render_params['world_size']
     R = world_params['R']
-    dt = 1. / world_params['T']
+    default_dt = 1. / world_params['T']
 
     world_dims_axes = tuple(range(-len(world_size), 0, 1))
     non_batch_dims_axes = tuple(range(-(1 + len(world_size)), 0, 1))
@@ -39,6 +39,8 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
         previous_total_shift_idx: jnp.ndarray,
         previous_mass_centroid: jnp.ndarray,
         previous_mass_angle: jnp.ndarray,
+        *,
+        dt: jnp.ndarray | float = default_dt,
     ) -> Tuple[Dict, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
         """Compute statistics of a Leniax simulation
 
@@ -48,7 +50,8 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
             potential: state of shape ``[N, C, world_dims...]``
             previous_total_shift_idx: state of shape ``[N, 2]``
             previous_mass_centroid: state of shape ``[2, N]``
-            previous_mass_angle: state of shape ``[2, N]``
+            previous_mass_angle: state of shape ``[N]``
+            dt: Time step of the current candidate. Defaults to the configured time step for direct callers.
 
         Returns:
             A tuple containing the statistics dictionnary and other carry informations
@@ -130,88 +133,60 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
 ###
 # Heuristics
 ###
+def init_heuristics(mass: jnp.ndarray, channel_mass: jnp.ndarray) -> Dict:
+    """Initialize the stopping rules from the first frame, in the same units as later frames."""
+    return {
+        'should_continue': jnp.ones_like(mass, dtype=bool),
+        'init_channel_mass': channel_mass,
+        'previous_mass': mass,
+        'previous_sign': jnp.zeros_like(mass),
+        'counters': init_counters(mass.shape[0]),
+    }
+
+
+@jit
+def step_heuristics(carry: Dict, stat_t: Dict[str, jnp.ndarray]) -> Tuple[Dict, jnp.ndarray]:
+    """Advance the stopping rules for all starts. A failed start cannot become valid again."""
+    mass = stat_t['mass']
+    channel_mass = stat_t['channel_mass']
+    counters = carry['counters']
+    sign = jnp.sign(mass - carry['previous_mass'])
+    monotone_ok, monotone_count = monotonic_heuristic(
+        sign, carry['previous_sign'], counters['nb_monotone_step']
+    )
+    volume_ok, volume_count = mass_volume_heuristic(stat_t['mass_volume'], counters['nb_max_volume_step'])
+    valid = (
+        carry['should_continue']
+        & min_channel_mass_heuristic(EPSILON, channel_mass)
+        & max_channel_mass_heuristic(carry['init_channel_mass'], channel_mass)
+        & monotone_ok
+        & volume_ok
+    )
+    return {
+        'should_continue': valid,
+        'init_channel_mass': carry['init_channel_mass'],
+        'previous_mass': mass,
+        'previous_sign': sign,
+        'counters': {**counters, 'nb_monotone_step': monotone_count, 'nb_max_volume_step': volume_count},
+    }, valid
+
+
 @jit
 def check_heuristics(stats: Dict[str, jnp.ndarray]) -> jnp.ndarray:
-    """Check heuristics on statistic data
-
-    Args:
-        stats: Simulation statistics dictionnary
-
-    Returns:
-        An array of boolean value indicating if the heuristics are valid for each timsteps
-    """
-    def fn(carry: Dict, stat_t: Dict[str, jnp.ndarray]):
-        should_continue = carry['should_continue']
-        init_channel_mass = carry['init_channel_mass']
-        init_mass = carry['init_mass']
-        previous_mass = carry['previous_mass']
-        previous_sign = carry['previous_sign']
-        counters = carry['counters']
-
-        mass = stat_t['mass']
-        channel_mass = stat_t['channel_mass']
-        # cond = min_mass_heuristic(EPSILON, mass)
-        # should_continue_cond = cond
-        # cond = max_mass_heuristic(init_mass, mass)
-        # should_continue_cond *= cond
-        cond = min_channel_mass_heuristic(EPSILON, channel_mass)
-        should_continue_cond = cond
-        cond = max_channel_mass_heuristic(init_channel_mass, channel_mass)
-        should_continue_cond *= cond
-
-        sign = jnp.sign(mass - previous_mass)
-        monotone_counter = counters['nb_monotone_step']
-        cond, counters['nb_monotone_step'] = monotonic_heuristic(sign, previous_sign, monotone_counter)
-        should_continue_cond *= cond
-
-        mass_volume = stat_t['mass_volume']
-        mass_volume_counter = counters['nb_max_volume_step']
-        cond, counters['nb_max_volume_step'] = mass_volume_heuristic(mass_volume, mass_volume_counter)
-        should_continue_cond *= cond
-
-        should_continue *= should_continue_cond
-
-        new_carry = {
-            'should_continue': should_continue,
-            'init_channel_mass': init_channel_mass,
-            'init_mass': init_mass,
-            'previous_mass': mass,
-            'previous_sign': sign,
-            'counters': counters,
-        }
-
-        return new_carry, should_continue
-
-    N = stats['mass'].shape[1]
-    init_carry = {
-        'should_continue': jnp.ones(N),
-        'init_channel_mass': stats['channel_mass'][0],
-        'init_mass': stats['mass'][0],
-        'previous_mass': stats['mass'][0],
-        'previous_sign': jnp.zeros(N),
-        'counters': init_counters(N),
-    }
-    _, continue_stat = jax.lax.scan(fn, init_carry, stats, unroll=1)
-
-    # Used for debugging (lax.scan is a jitted function)
-    # continue_stat = []
-    # all_keys = stats.keys()
-    # for i in range(stats['mass'].shape[0]):
-    #     stat_t = {key: stats[key][i] for key in all_keys}
-    #     init_carry, should_continue = fn(init_carry, stat_t)
-    #     continue_stat.append(should_continue)
-
-    return continue_stat
+    """Return a [steps, starts] mask of valid frames up to, but excluding, the first failure."""
+    initial = init_heuristics(stats['mass'][0], stats['channel_mass'][0])
+    _, valid = jax.lax.scan(step_heuristics, initial, stats)
+    return valid
 
 
 def init_counters(N: int) -> Dict[str, jnp.ndarray]:
     """Initialize different counters used in heuristics decisions
 
     Args:
-        N: Number of simulated timesteps
+        N: Number of independent initial states
 
     Returns:
-        Adictionnary of counters
+        A dictionary of counters
     """
     return {
         'nb_monotone_step': jnp.zeros(N, dtype=jnp.int32),

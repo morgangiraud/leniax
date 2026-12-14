@@ -51,6 +51,20 @@ In this setting, Lenia is considered as a black-box function and we want to quer
 
 For more information about how the experiments and limitations check the [experiments](experiments) folder.
 
+#### Replaying earlier searches
+
+The Python and compiled runners count valid pre-update frames, including the last
+frame at the iteration limit. The first failed frame and every later frame are
+excluded. Motion statistics use each candidate's time step. Archive descriptors
+average up to the last 128 valid frames of the first winning start, independent
+of fitness scaling. A run with no valid frames has zero-valued behavior
+descriptors. All tied indices are saved with the initialization key for replay.
+
+These corrections, FFT alignment for asymmetric or odd kernels, and fixes to
+discrete gene sampling can change archive scores and cell assignments. To compare
+an older archive with new results, evaluate both sets of parameters using the
+same version and seeds. The `last-human-updated` tag preserves the original code.
+
 ### Gradient API
 The gradient API does not allow one to explore multiple solutions nor multiple initializations at the same time but it allows one to compute the gradient related to any function parameters.
 

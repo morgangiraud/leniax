@@ -1,86 +1,9 @@
-"""Leniax: Quality-diversity search for stable local patterns
+"""Legacy command name. This now runs MAP-Elites with the original YAML presets."""
 
-This example shows how to use the pyribs library with Leniax to search for
-stable local patterns.
-We are using the CMA-ME algorithm.
-
-For more information on how pyribs work, please check their documentation.
-
-Usage:
-    ``python examples/run.py -cn config_name -cp config_path``
-"""
-import os
-import pickle
-import logging
-from absl import logging as absl_logging
-from omegaconf import DictConfig
-import hydra
-
-from leniax import qd as leniax_qd
-from leniax import utils as leniax_utils
-from leniax import video as leniax_video
-
-# Disable JAX logging https://abseil.io/docs/python/guides/logging
-absl_logging.set_verbosity(absl_logging.ERROR)
-
-###
-# We use hydra to load Leniax configurations.
-# It alloes to do many things among which, we can override configuraiton parameters.
-# For example to render a Lenia in a bigger size:
-# python examples/run.py render_params.world_size='[512, 512]' world_params.scale=4
-###
-cdir = os.path.dirname(os.path.realpath(__file__))
-config_path = os.path.join(cdir, '..', 'conf')
-config_name = "config_qd_cmame"
-
-
-@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
-def run(omegaConf: DictConfig) -> None:
-    config = leniax_utils.get_container(omegaConf, config_path)
-    leniax_utils.set_log_level(config)
-    leniax_utils.print_config(config)
-
-    save_dir = os.getcwd()  # Hydra change automatically the working directory for each run.
-    leniax_utils.check_dir(save_dir)
-    logging.info(f"Output directory: {save_dir}")
-
-    # We seed the whole python environment.
-    seed = config['run_params']['seed']
-    rng_key = leniax_utils.seed_everything(seed)
-
-    # In QD algorithm we maintain an archive of solutions which we iteratively improve
-    # So first, we have to define the archive
-    fitness_domain = (0, config['run_params']['max_run_iter'])
-    optimizer = leniax_qd.build_optimizer(config)
-    archive = optimizer.archive
-    # And build the evaluation function
-    eval_fn = leniax_qd.build_eval_lenia_config_mem_optimized_fn(
-        config, staged=config['algo'].get('staged', True), screening_steps=config['algo'].get('screening_steps', 144)
-    )
-
-    # Finally we can launch the search
-    # This function returns a new JAX PRNG key and the search metrics.
-    # !!! The solutions are updated in the archive directly and are not returned.
-    metrics = leniax_qd.run_qd_search(rng_key, config, optimizer, fitness_domain, eval_fn, log_freq=1, n_workers=-1)
-
-    # We save the whole configuration and the archive
-    with open(f"{save_dir}/final.p", 'wb') as handle:
-        pickle.dump(archive, handle, protocol=pickle.HIGHEST_PROTOCOL)
-    leniax_utils.save_config(save_dir, archive.qd_config)
-
-    # Finally, we render a fee key visuals to interpret the QD search
-    leniax_qd.save_ccdf(optimizer.archive, f"{save_dir}/archive_ccdf.png")
-    leniax_qd.save_metrics(metrics, save_dir)
-    leniax_qd.save_heatmap(optimizer.archive, fitness_domain, f"{save_dir}/archive_heatmap.png")
-    leniax_qd.save_parallel_axes_plot(optimizer.archive, fitness_domain, f"{save_dir}/archive_parralel_plot.png")
-    leniax_video.render_qd_search(os.path.join(save_dir, 'qd_search.mp4'))
-
-    # Optionnaly, you can also render the best results of the QD search.
-    # Best is defined by fitness_threshold
-    if config['other']['render_bests'] is True:
-        fitness_threshold = 0.7 * fitness_domain[1]
-        leniax_qd.render_best(optimizer.archive, fitness_threshold)
-
+if __package__:
+    from .qd_map_elites import run
+else:
+    from qd_map_elites import run
 
 if __name__ == '__main__':
     run()

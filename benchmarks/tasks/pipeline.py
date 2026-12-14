@@ -1,88 +1,37 @@
+"""Compare neural rollouts with the random key split inside or outside JIT."""
+
+import math
+
 import jax
 import jax.numpy as jnp
-import math
-import flax.linen as nn
-from typing import Tuple, Callable
 
+from leniax.neural import make_model
 from leniax.runner import make_pipeline_fn
-from leniax.helpers import build_get_potential_fn
-
-
-def K_init(rng, shape):
-    K = jax.random.uniform(rng, shape)
-    K = K / K.sum(axis=[-1, -2, -3], keepdims=True)
-
-    return K
-
-
-def all_states_loss_fn(rng_key, preds, targets):
-    x = preds['cells']
-    x_true = targets['cells']
-
-    loss = jnp.mean(jnp.square(x - x_true))
-
-    return loss, None
-
-
-class BenchModel(nn.Module):
-    features: Tuple[int, ...]
-    K_shape: Tuple[int, int, int, int]
-    get_potential_fn: Callable
-
-    @nn.compact
-    def __call__(self, rng_key, cells_state, dt=1.0):
-
-        K = self.param('K', K_init, self.K_shape)
-        potential = self.get_potential_fn(cells_state, K)
-
-        y = potential
-        for feat in self.features[:-1]:
-            y = nn.Conv(features=feat, kernel_size=(1, 1))(y)
-            y = nn.relu(y)
-        field = nn.Conv(features=self.features[-1], kernel_size=(1, 1), kernel_init=nn.initializers.zeros)(y)
-
-        new_cells_state = cells_state + dt * field
-
-        return new_cells_state, potential, field
 
 
 def make_run_fn(rng_key, config, multiplier, jit_rng=False):
-    config['bench']['nb_k'] *= multiplier
-    config['world_params']['R'] = int(config['world_params']['R'] * math.log(multiplier + 2))
-    config['world_params']['nb_channels'] *= multiplier
-    config['run_params']['nb_init_search'] *= multiplier
-    config['run_params']['max_run_iter'] *= multiplier
+    world, run = config["world_params"], config["run_params"]
+    radius = int(world["R"] * math.log(multiplier + 2))
+    channels = world["nb_channels"] * multiplier
+    steps = run["max_run_iter"] * multiplier
+    shape = (run["nb_init_search"] * multiplier, *config["render_params"]["world_size"], channels)
+    key, model_key, init_key, target_key = jax.random.split(rng_key, 4)
+    params, apply = make_model(model_key, channels, radius, hidden=4, fire_rate=None)
+    cells = jax.random.uniform(init_key, shape)
+    targets = jax.random.uniform(target_key, shape)
 
-    R = config['world_params']['R']
-    T = config['world_params']['T']
-    C = config['world_params']['nb_channels']
-    N_init = config['run_params']['nb_init_search']
-    world_size = config['render_params']['world_size']
-    max_iter = config['run_params']['max_run_iter']
-    cells_shape = [N_init] + world_size + [C]
+    def loss_fn(rng, preds, targets):
+        return jnp.mean(jnp.square(preds["cells"] - targets)), None
 
-    subkeys = jax.random.split(rng_key)
-    init_cells = jax.random.uniform(subkeys[0], [N_init] + world_size + [C])
-    targets = {'cells': jax.random.uniform(subkeys[1], [N_init] + world_size + [C])}
+    pipeline = make_pipeline_fn(steps, 1 / world["T"], apply, loss_fn, keep_all_timesteps=False)
+    jax.block_until_ready((params, cells, targets))
 
-    K_shape = (2 * R, 2 * R, 1, 32)
-    m = BenchModel(
-        features=[4, C],
-        K_shape=K_shape,
-        get_potential_fn=build_get_potential_fn(K_shape, fft=False, channel_first=False)
-    )
-    rng_key, subkey = jax.random.split(rng_key)
-    variables = m.init(rng_key, subkey, jnp.ones(cells_shape))
-    params = variables["params"]
-    state = {key: value for key, value in variables.items() if key != "params"}
-    pipeline_fn = make_pipeline_fn(max_iter, 1 / T, m.apply, all_states_loss_fn, keep_all_timesteps=False)
-    jax.block_until_ready((variables, init_cells, targets))
-
-    def evaluate(key, params, state, init_cells, targets):
-        subkey, _ = jax.random.split(key)
-        loss, _ = pipeline_fn(subkey, params, state, init_cells, targets)
-        return loss
+    def evaluate(key, params, cells, targets):
+        subkey, next_key = jax.random.split(key)
+        loss, _ = pipeline(subkey, params, {}, cells, targets)
+        # Dense updates use no randomness. Keep the split observable under JIT.
+        return loss, next_key
 
     if jit_rng:
         evaluate = jax.jit(evaluate)
-    return lambda: evaluate(rng_key, params, state, init_cells, targets)
+    return lambda: evaluate(key, params, cells, targets)

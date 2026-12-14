@@ -158,3 +158,36 @@ def test_partial_gene_update_and_discrete_endpoints():
         updated = LeniaIndividual(config, None, [0.3, val, val]).get_config()
         assert updated['kernels_params'][0]['gf_params'] == [0.2, 0.3]
         assert updated['world_params'] == dict(zip(['T', 'kind'], expected))
+
+
+def test_map_elites_spends_partial_batch_and_replays_saved_winner(tmp_path, monkeypatch):
+    import jax
+    from leniax import helpers
+
+    with initialize(config_path='fixtures', version_base='1.3'):
+        config = leniax_utils.get_container(compose(config_name='qd_config-test'), fixture_dir)
+    config['algo'].update(budget=5, batch_size=3)
+    config['run_params'].update(max_run_iter=12, nb_init_search=2)
+    search = leniax_qd.build_optimizer(config)
+    simulate = leniax_qd.build_eval_lenia_config_mem_optimized_fn(config, staged=True, screening_steps=6)
+    batches = []
+
+    def evaluate(individuals):
+        batches.append(len(individuals))
+        return simulate(individuals)
+
+    monkeypatch.chdir(tmp_path)
+    metrics = leniax_qd.run_qd_search(jax.random.PRNGKey(3), config, search, (0, 12), evaluate, log_freq=5)
+    assert batches == [3, 2]
+    archive, saved_config = leniax_qd.load_qd_grid_and_config(str(tmp_path / 'final.json'))
+    assert saved_config == config
+    assert metrics['Archive Size'] == {'x': [0, 2], 'y': [0, len(archive.elites)]}
+    assert metrics['Archive Coverage']['y'][-1] == 100 * archive.coverage
+    best = max(archive.elites.values(), key=lambda e: e.fitness)
+    assert best.fitness == metrics['Max Score']['y'][-1]
+    winner = best.metadata
+    key, initial = leniax_qd.replay_initial_states(winner)
+    winner['run_params']['init_cells'] = initial[winner['algo']['best_init_idxs'][0]]
+    cells, _, _, stats = helpers.init_and_run(key, winner, stat_trunc=True)
+    assert len(cells) == stats['N'] == best.fitness
+    np.testing.assert_allclose(best.features, [stats['mass_density'].mean(), stats['mass_speed'].mean()], rtol=1e-5, atol=1e-6)

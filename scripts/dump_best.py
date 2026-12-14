@@ -14,7 +14,7 @@ def run() -> None:
         dirs.sort()
 
         # First subdir is final_dir
-        final_fullpath = os.path.join(subdir, 'final.p')
+        final_fullpath = os.path.join(subdir, 'final.json')
         if not os.path.isfile(final_fullpath):
             continue
         grid, qd_config = leniax_qd.load_qd_grid_and_config(final_fullpath)

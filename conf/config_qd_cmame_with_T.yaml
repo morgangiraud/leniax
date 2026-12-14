@@ -53,13 +53,12 @@ grid:
 algo:
   # Generic
   budget: 4096
-  batch_size: 16
+  batch_size: 64
   sampling_domain:
     - 0.
     - 1.
-  # cmaes
+  # Gaussian mutation standard deviation in the sampling domain
   mut_sigma0: 0.01
-  sigma0: 0.15
 
 other:
   render_bests: True

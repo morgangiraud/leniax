@@ -121,47 +121,8 @@ def render_gif(video_fullpath):
 
 
 def render_qd_search(output_fullpath, framerate=10):
-    r"""Render a video from QD vizualisation
-
-    .. code-block:: console
-
-        ffmpeg
-            -framerate $framerate -i '%4d-emitter_0.png'
-            -framerate $framerate -i '%4d-emitter_1.png'
-            -framerate $framerate -i '%4d-emitter_2.png'
-            -framerate $framerate -i '%4d-emitter_3.png'
-            -framerate $framerate -i '%4d-archive_ccdf.png'
-            -framerate $framerate -i '%4d-archive_heatmap.png'
-            -filter_complex "[0:v][1:v]hstack[h1];
-                [2:v][3:v]hstack[h2];
-                [4:v][5:v]hstack[h3];
-                [h1][h2]vstack[v1];
-                [v1][h3]vstack[o]"
-            -map "[o]"
-            \$output_fullpath.mp4
-
-    Args:
-        output_fullpath: Fullpath of the video file.
-        framerate: Frame rate of the video.
-    """
-    inputs = [
-        '%4d-emitter_0.png',
-        '%4d-emitter_1.png',
-        '%4d-emitter_2.png',
-        '%4d-emitter_3.png',
-        '%4d-archive_ccdf.png',
-        '%4d-archive_heatmap.png',
-    ]
-    ffmpeg_inputs = []
-    for i_str in inputs:
-        ffmpeg_inputs.append(ffmpeg.input(i_str, framerate=framerate))
-    h1 = ffmpeg.filter(ffmpeg_inputs[:2], 'hstack')
-    h2 = ffmpeg.filter(ffmpeg_inputs[2:4], 'hstack')
-    h3 = ffmpeg.filter(ffmpeg_inputs[4:6], 'hstack')
-    v1 = ffmpeg.filter([h1, h2], 'vstack')
-    v2 = ffmpeg.filter([v1, h3], 'vstack')
-    ffmpeg_cmd = v2.output(
-        output_fullpath, crf=20, preset='slower', movflags='faststart', pix_fmt='yuv420p'
-    ).overwrite_output()
-
-    ffmpeg_cmd.run(quiet=True)
+    """Show each sampled population beside the corresponding archive."""
+    frames = [ffmpeg.input(f'%04d-{name}.png', framerate=framerate, start_number=1)
+              for name in ('samples', 'archive_heatmap')]
+    video = ffmpeg.filter(frames, 'hstack')
+    video.output(output_fullpath, crf=20, preset='slower', movflags='faststart', pix_fmt='yuv420p').overwrite_output().run(quiet=True)

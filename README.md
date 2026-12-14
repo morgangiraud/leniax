@@ -16,7 +16,7 @@ uv sync --locked --python 3.12
 uv run --no-sync make test
 ```
 
-For the training and rendering examples, install FFmpeg and run `make install` followed by `uv run --no-sync make ci`. See [installation](docs/installation.md) for other environments.
+The same environment runs simulations, search and neural training. Install the FFmpeg executable for video output and run `uv run --no-sync make ci` to include all examples. See [installation](docs/installation.md) for details.
 
 ## Usage
 
@@ -36,24 +36,35 @@ make docs
 ```
 Then use your favorite browser to access the localhost URL of the `docs/_build/html` folder.
 
-## APIs
+## Search and training
 
-**Remarks**
-This library intends to provide an optimized way to search for creatures either by using quality-diversity algorithms or gradient-based algorithms.
+### MAP-Elites search
 
-Those require different tradeoffs and that's why 2 APIs are built. Instead of cramming everything into a single complicated API, we decided to make 2 simpler APIs. 
+The [search example](examples/qd_map_elites.py) samples the first population
+uniformly. Each behavior bin keeps its highest-scoring solution, preserving the
+first winner on ties. New candidates are Gaussian mutations of elites sampled
+uniformly from occupied bins. The grid uses clipped coordinates so descriptors
+outside the configured domain land in the nearest edge bin.
 
-This also means it is not currently straightforward to mix the two.
+Try a small two-generation search with FFmpeg installed.
 
-### Search API
-The goal of the non-differentiable search API is to provide an optimized way to search among a lot of variations.
-In this setting, Lenia is considered as a black-box function and we want to query the simulation as fast as possible for as many as possible inputs.
+```sh
+uv run python examples/qd_map_elites.py algo.budget=16 algo.batch_size=8 run_params.nb_init_search=3 run_params.max_run_iter=64 other.render_bests=false
+```
 
-For more information about how the experiments and limitations check the [experiments](experiments) folder.
+- `algo.budget` counts individual candidates. The last batch can be smaller.
+- `algo.batch_size` sets the total number of candidates per generation.
+- `algo.mut_sigma0` sets the standard deviation of mutations in the sampling domain.
+- `++algo.screening_steps=144` controls the first pass. See [search benchmarks](benchmarks/README.md) for comparisons with full evaluation.
 
-The CMA-ME example screens starts for 144 steps and replays survivors. See
-[search benchmarks](benchmarks/README.md) for the reference evaluator, controls
-and reproducible comparisons.
+The example writes a portable `final.json` archive, metrics, plots and a video to
+the Hydra output directory. Load it with `leniax.qd.load_qd_grid_and_config(path)`.
+Each elite stores its parameters, fitness, descriptors and replay configuration.
+
+The old command `examples/qd_cmame.py` and `config_qd_cmame*` preset names still
+work. They now run MAP-Elites. The former CMA-ME algorithm generated different
+populations, so create fresh benchmark baselines. For old `final.p` archives use
+[the earlier version](https://github.com/morgangiraud/leniax/tree/8c0a19a).
 
 #### Replaying earlier searches
 
@@ -69,8 +80,23 @@ discrete gene sampling can change archive scores and cell assignments. To compar
 an older archive with new results, evaluate both sets of parameters using the
 same version and seeds. The `last-human-updated` tag preserves the original code.
 
-### Gradient API
-The gradient API does not allow one to explore multiple solutions nor multiple initializations at the same time but it allows one to compute the gradient related to any function parameters.
+### Gradient training
+
+The [kernel optimization](examples/optimization.py), [neural cellular automaton](examples/neural_ca.py)
+and [neural Lenia](examples/neural_lenia.py) examples use JAX for gradients and
+Adam or AdamW updates. They write `train/loss.csv`, PNG previews and the two
+latest `checkpoint_*.npz` files. The neural examples also render videos.
+
+```python
+from leniax.training import load_checkpoint
+
+params, optimizer_state = load_checkpoint("checkpoint_00000001.npz")
+```
+
+Checkpoints hold the weights, update count and optimizer moments. They omit the
+random keys, live cell pool and batch order. Existing Flax checkpoints and
+TensorBoard logs use different formats. The neural CA now applies all three
+perception filters (identity and two Sobel filters) to every channel.
 
 ## Research
 To know more about past and present research, check the [experiments](experiments) folder and its `README`.

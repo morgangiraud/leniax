@@ -21,23 +21,15 @@ dependencies = [
     "pillow>=10",
     "psutil>=5",
     "pyyaml>=6",
-    # The optimizer and serialized archives use the original pyribs API.
-    "ribs==0.4.0",
     "scipy>=1.12",
 ]
 
 [project.urls]
 Repository = "https://github.com/morgangiraud/leniax"
 
-[project.optional-dependencies]
-optim = ["tensorflow>=2.18,<2.20", "flax>=0.10,<0.11", "optax>=0.2.4,<0.2.6"]
-all = ["leniax[optim]"]
-
 [dependency-groups]
 dev = [
-    "click>=8",
     "mypy>=1.13,<2",
-    "pandas>=2,<3",
     "pytest>=8,<9",
     "ruff>=0.9",
     "types-PyYAML",

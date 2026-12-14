@@ -28,5 +28,4 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          uv sync --locked --extra optim
           uv run --no-sync make typecheck test-examples

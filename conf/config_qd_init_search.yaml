@@ -24,9 +24,7 @@ algo:
   sampling_domain:
     - 0.
     - 1.
-  # cmaes
   mut_sigma0: 0.01
-  sigma0: 0.5
 
 other:
   render_bests: True

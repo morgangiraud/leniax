@@ -15,7 +15,7 @@ uv run python -m benchmarks.search --batch-size 2 --starts 2 --steps 32 --staged
 ```
 
 The default workload replays the first population from
-[`config_qd_cmame.yaml`](../conf/config_qd_cmame.yaml). Four emitters produce
+[`config_qd_cmame.yaml`](../conf/config_qd_cmame.yaml). MAP-Elites samples
 16 candidates with 32 starts each on 128×128 grids over 1,024 steps. For the
 full batch run
 
@@ -24,6 +24,9 @@ uv run python -m benchmarks.search --seed 1 --generation 1 --repetitions 3 --out
 uv run python -m benchmarks.search --seed 1 --generation 1 --repetitions 3 --staged --compare full.json --output staged.json
 ```
 
+- `--batch-size` counts candidates in one generation. The search algorithm,
+  sampled genes and initialization keys are recorded in the workload. Regenerate
+  reference JSON files after changing the search algorithm.
 - The timed evaluator includes initialization, kernel preparation, simulation
   and scoring. Optimizer setup, archive updates, plotting and rendering are
   outside the timer. Throughput counts candidate parameter sets per second.
@@ -45,7 +48,7 @@ uv run python -m benchmarks.search --seed 1 --generation 1 --repetitions 3 --sta
 ### How screening works
 
 The default benchmark and library evaluator run all starts to the step limit.
-The [CMA-ME example](../examples/qd_cmame.py) enables staged evaluation by
+The [MAP-Elites example](../examples/qd_map_elites.py) enables staged evaluation by
 default. Pass `++algo.staged=false` to the example to disable it or
 `++algo.screening_steps=144` to change the first pass. The matching library
 options are `staged=True` and `screening_steps=144`.
@@ -69,7 +72,7 @@ between replay cost and the number of survivors.
 ```sh
 uv run python -m benchmarks.run 'bench.tasks=[single_run,gradient]' 'bench.multipliers=[1]' bench.fft=true bench.repetitions=3
 uv run python -m benchmarks.run -cn potential bench.burnin=2 bench.repetitions=5
-uv run --extra optim python -m benchmarks.run -cn pipeline bench.repetitions=3
+uv run python -m benchmarks.run -cn pipeline bench.repetitions=3
 ```
 
 Each task receives its own configuration for each multiplier. The multiplier
@@ -81,7 +84,7 @@ The older `python benchmarks/run.py bench.task=single_run` form also works.
   `gradient` computes the terminal mean squared error against the initial state
   and differentiates it with respect to growth parameters. Both support FFT.
 - `potential` compares direct convolution variants on the same inputs across
-  layouts. `pipeline` compares two ways of splitting PRNG keys in a Flax model.
+  layouts. `pipeline` compares two ways of splitting PRNG keys in the shared JAX neural model.
 - After the first call, `bench.burnin` extra calls are untimed. Leaving
   `bench.repetitions=null` adds a calibration call and chooses 3 to 1,000
   warm repetitions. Output checks run outside the timer, across repetitions

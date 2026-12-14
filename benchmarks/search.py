@@ -1,4 +1,4 @@
-"""Time evaluation of one seeded CMA-ME population, including initialization and scoring."""
+"""Time evaluation of one seeded MAP-Elites population, including initialization and scoring."""
 
 import argparse
 import json
@@ -48,6 +48,7 @@ def benchmark(config, generation, repetitions, *, staged=False, screening_steps=
         }
 
     workload = {
+        "algorithm": "map_elites",
         "generation": generation,
         "seed": config["run_params"]["seed"],
         "steps": config["run_params"]["max_run_iter"],
@@ -67,7 +68,7 @@ def benchmark(config, generation, repetitions, *, staged=False, screening_steps=
     archive = optimizer.archive
 
     def full_length_bins():
-        return sum(int(elite.obj >= workload["steps"]) for elite in archive)
+        return sum(int(elite.fitness >= workload["steps"]) for elite in archive.elites.values())
 
     # Apply exactly one generation outside the timer, even after repeated evaluations.
     before = full_length_bins()
@@ -75,8 +76,8 @@ def benchmark(config, generation, repetitions, *, staged=False, screening_steps=
     new_bins = full_length_bins() - before
     return {
         "bins": [list(map(int, archive.get_index(np.asarray(features)))) for features in result["features"]],
-        "occupied_bins": len(archive),
-        "coverage_percent": float(archive.stats.coverage) * 100,
+        "occupied_bins": len(archive.elites),
+        "coverage_percent": archive.coverage * 100,
         "new_full_length_bins": new_bins,
         "new_full_length_bins_per_second": new_bins / times["median_seconds"],
         "workload": workload,
@@ -113,7 +114,7 @@ def main():
     parser.add_argument("--generation", type=int, default=1)
     parser.add_argument("--steps", type=int, default=1024)
     parser.add_argument("--starts", type=int, default=32)
-    parser.add_argument("--batch-size", type=int, default=4, help="Candidates per emitter (four emitters)")
+    parser.add_argument("--batch-size", type=int, default=16, help="Candidates per generation")
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--output", type=Path, help="Save the JSON report to this file")
     parser.add_argument("--compare", type=Path, help="Verify parity and compare with a prior report")

@@ -59,7 +59,6 @@ def test_search_comparison_requires_same_work_and_results():
             search.compare(baseline, {**baseline, **change})
 
 
-
 def test_optimizer_samples_each_gene_independently_of_grid_size():
     from pathlib import Path
     import hydra
@@ -71,5 +70,5 @@ def test_optimizer_samples_each_gene_independently_of_grid_size():
     config = utils.get_container(cfg, folder)
     config["genotype"].append({"key": "world_params.T", "type": "int", "domain": [2, 20]})
     population = qd.build_optimizer(config).ask()
-    assert population.shape == (4 * config["algo"]["batch_size"], 3)
+    assert population.shape == (config["algo"]["batch_size"], 3)
     np.testing.assert_array_equal(population, qd.build_optimizer(config).ask())

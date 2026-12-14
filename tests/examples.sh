@@ -4,7 +4,7 @@
 # run.
 #
 # Usage:
-#   uv sync --locked --extra optim
+#   uv sync --locked
 #   bash tests/examples.sh
 CURRENT_DIR=$(cd "$(dirname "$0")" && pwd)
 FIXTURES_DIR=$CURRENT_DIR/fixtures
@@ -19,10 +19,17 @@ python examples/run.py -cp "$FIXTURES_DIR" -cn orbium-test render_params.pixel_s
 python examples/search_for_init.py -cp "$FIXTURES_DIR" -cn orbium-test render_params.pixel_size=1 render_params.size_power2=6 run_params.max_run_iter=8 ++run_params.nb_init_search=3 ++other.log_level=30 "hydra.run.dir=$OUTPUT_DIR/search_for_init"
 python examples/search_for_init_mem_optimized.py -cp "$FIXTURES_DIR" -cn orbium-test render_params.pixel_size=1 run_params.max_run_iter=8 ++run_params.nb_init_search=3 ++other.log_level=30 "hydra.run.dir=$OUTPUT_DIR/search_for_init_mem_optimized"
 python examples/search_for_mutation.py -cp "$FIXTURES_DIR" -cn orbium-mut render_params.pixel_size=1 run_params.max_run_iter=8 ++run_params.nb_mut_search=3 ++other.log_level=30 "hydra.run.dir=$OUTPUT_DIR/search_for_mutation"
-python examples/qd_cmame.py -cp "$FIXTURES_DIR" -cn qd_config-test render_params.pixel_size=1 render_params.size_power2=6 run_params.max_run_iter=20 algo.budget=16 algo.batch_size=2 ++other.log_level=30 ++other.render_bests=False "hydra.run.dir=$OUTPUT_DIR/qd_cmame"
+python examples/qd_map_elites.py -cp "$FIXTURES_DIR" -cn qd_config-test render_params.pixel_size=1 render_params.size_power2=6 run_params.max_run_iter=20 algo.budget=16 algo.batch_size=8 ++other.log_level=30 ++other.render_bests=False "hydra.run.dir=$OUTPUT_DIR/qd_map_elites"
+test -s "$OUTPUT_DIR/qd_map_elites/final.json"
+test -s "$OUTPUT_DIR/qd_map_elites/qd_search.mp4"
 python examples/optimization.py -cp "$FIXTURES_DIR" -cn orbium-test render_params.pixel_size=1 run_params.max_run_iter=8 ++run_params.nb_init_search=2 ++other.log_level=30 "hydra.run.dir=$OUTPUT_DIR/optimization"
 python examples/neural_ca.py -cp "$FIXTURES_DIR" -cn nca-test render_params.pixel_size=1 run_params.max_run_iter=8 ++run_params.nb_init_search=2 ++run_params.nb_epochs=1 ++other.log_level=30 "hydra.run.dir=$OUTPUT_DIR/neural_ca"
 python examples/neural_lenia.py -cp "$FIXTURES_DIR" -cn nca-test render_params.pixel_size=1 run_params.max_run_iter=8 ++run_params.nb_init_search=2 ++run_params.nb_epochs=1 ++other.log_level=30 "hydra.run.dir=$OUTPUT_DIR/neural_lenia"
+
+for example in optimization neural_ca neural_lenia; do
+    test -s "$OUTPUT_DIR/$example/train/loss.csv"
+    test -s "$OUTPUT_DIR/$example/checkpoint_00000001.npz"
+done
 
 # Cleanup.
 set +x

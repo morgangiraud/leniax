@@ -2,7 +2,7 @@
 all: test
 
 install:
-	uv sync --locked --extra optim
+	uv sync --locked
 
 docs:
 	$(MAKE) -C docs clean

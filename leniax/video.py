@@ -41,7 +41,7 @@ def render_video(
         transparent_bg: Set to ``True`` to make the background transparent.
     """
     assert len(all_cells.shape) == 4  # [nb_iter, C, H, W]
-    if type(colormaps) != list:
+    if not isinstance(colormaps, list):
         colormaps = [colormaps]
     if prefix == '':
         prefix = 'beast'
@@ -111,11 +111,7 @@ def render_gif(video_fullpath):
     """
     output_fullpath = os.path.splitext(video_fullpath)[0] + '.gif'
 
-    probe = ffmpeg.probe(video_fullpath)
-    video_stream = next((stream for stream in probe['streams'] if stream['codec_type'] == 'video'), None)
-    width = int(video_stream['width'])
-
-    split = ffmpeg.input(video_fullpath).filter('scale', width, -1, flags='lanczos').filter('fps', fps=30).split()
+    split = ffmpeg.input(video_fullpath).filter('scale', 'iw', -1, flags='lanczos').filter('fps', fps=30).split()
 
     palette = split[0].filter('palettegen')
 

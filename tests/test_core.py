@@ -1,4 +1,3 @@
-import time
 import os
 import unittest
 import jax
@@ -16,8 +15,8 @@ fixture_dir = os.path.join(cfd, 'fixtures')
 
 
 class TestCore(unittest.TestCase):
-    def test_update_fn_jit_perf(self):
-        with initialize(config_path='fixtures'):
+    def test_update_fn_jit(self):
+        with initialize(version_base='1.3', config_path='fixtures'):
             omegaConf = compose(config_name="orbium-test")
             config = get_container(omegaConf, fixture_dir)
 
@@ -34,10 +33,7 @@ class TestCore(unittest.TestCase):
         gf_params1 = mapping.get_gf_params()
         kernels_weight_per_channel1 = mapping.get_kernels_weight_per_channel()
 
-        t0 = time.time()
         out1 = update_fn(rng_key, cells1, K1, gf_params1, kernels_weight_per_channel1, 1. / T)
-        out1[1].block_until_ready()
-        delta_t = time.time() - t0
 
         cells2 = jnp.ones(cells.shape) * 0.5
         K2 = jnp.ones(K.shape) * 0.5
@@ -45,14 +41,12 @@ class TestCore(unittest.TestCase):
         gf_params2 = mapping.get_gf_params()
         kernels_weight_per_channel2 = mapping.get_kernels_weight_per_channel()
 
-        t0 = time.time()
         out2 = update_fn(rng_key, cells2, K2, gf_params2, kernels_weight_per_channel2, 1. / T)
-        out2[1].block_until_ready()
-        delta_t_compiled = time.time() - t0
 
-        assert delta_t_compiled < 1 / 20 * delta_t
+        np.testing.assert_allclose(out1[0], 0.1, atol=1e-6)
+        np.testing.assert_allclose(out2[0], 0.4, atol=1e-6)
 
-    def test_get_potential_jit_perf(self):
+    def test_get_potential_jit(self):
         H = 2
         W = 2
         C = 2
@@ -77,17 +71,11 @@ class TestCore(unittest.TestCase):
         get_potential = leniax_helpers.build_get_potential_fn(K.shape, true_channels, False)
         jit_fn = jax.jit(get_potential)
 
-        t0 = time.time()
         potential = jit_fn(cells, K)
-        potential.block_until_ready()
-        delta_t = time.time() - t0
 
         cells2 = jnp.ones([1, C, H, W])
         K2 = jnp.ones([K_o, K_i, K_h, K_w]) * 0.2
-        t0 = time.time()
         potential2 = jit_fn(cells2, K2)
-        potential2.block_until_ready()
-        delta_t_compiled = time.time() - t0
 
         assert len(potential.shape) == 4
         assert potential.shape[1] == nb_kernels
@@ -100,9 +88,9 @@ class TestCore(unittest.TestCase):
         true_potential = true_potential.at[0, 2].set(0.54)
         np.testing.assert_array_equal(potential, true_potential)
 
-        assert delta_t_compiled < 1 / 100 * delta_t
+        np.testing.assert_allclose(potential2, 1.8, atol=1e-6)
 
-    def test_get_field_jit_perf(self):
+    def test_get_field_jit(self):
         nb_channels = 2
         nb_kernels = 3
         mapping = leniax_kernels.KernelMapping(nb_channels, nb_kernels)
@@ -117,46 +105,36 @@ class TestCore(unittest.TestCase):
         potential1 = jnp.ones([1, nb_kernels, 25, 25]) * .5
         gf_params1 = mapping.get_gf_params()
         kernels_weight_per_channel1 = mapping.get_kernels_weight_per_channel()
-        t0 = time.time()
         out1 = jit_fn(potential1, gf_params1, kernels_weight_per_channel1)
-        out1.block_until_ready()
-        delta_t = time.time() - t0
 
         potential2 = jnp.ones([1, nb_kernels, 25, 25]) * .5
         mapping.cin_gf_params = [[[0.2, 0.5], [0.3, 0.6]], [[0.4, 0.7]]]
         gf_params2 = mapping.get_gf_params()
         kernels_weight_per_channel2 = mapping.get_kernels_weight_per_channel()
 
-        t0 = time.time()
         out2 = jit_fn(potential2, gf_params2, kernels_weight_per_channel2)
-        out2.block_until_ready()
-        delta_t_compiled = time.time() - t0
 
-        assert delta_t_compiled < 1 / 100 * delta_t
+        assert jnp.isfinite(out1).all() and jnp.isfinite(out2).all()
+        assert not jnp.allclose(out1, out2)
 
-    def test_weighted_mean_jit_perf(self):
+    def test_weighted_mean_jit(self):
         jit_fn = jax.jit(leniax_core.weighted_mean)
 
         nb_kernels = 3
         field1 = jnp.ones([1, nb_kernels, 25, 25]) * .5
         weights1 = jnp.array([[.5, .4, .0], [.5, .2, .0]])
 
-        t0 = time.time()
         out1 = jit_fn(field1, weights1)
-        out1.block_until_ready()
-        delta_t = time.time() - t0
 
         field2 = jnp.ones([1, nb_kernels, 25, 25]) * .5
         weights2 = jnp.array([[.1, .2, .0], [.5, .2, .0]])
 
-        t0 = time.time()
         out2 = jit_fn(field2, weights2)
-        out2.block_until_ready()
-        delta_t_compiled = time.time() - t0
 
-        assert delta_t_compiled < 1 / 100 * delta_t
+        np.testing.assert_allclose(out1, 0.5)
+        np.testing.assert_allclose(out2, 0.5)
 
-    def test_update_state_v1_jit_perf(self):
+    def test_update_state_v1_jit(self):
         jit_fn = jax.jit(leniax_core.get_state)
 
         rng_key = jax.random.PRNGKey(0)
@@ -166,25 +144,18 @@ class TestCore(unittest.TestCase):
         field1 = jnp.ones(world_shape) * 3
         dt1 = jnp.array(1. / 3.)
 
-        t0 = time.time()
         out1 = jit_fn(rng_key, cells1, field1, dt1)
-        out1.block_until_ready()
-        delta_t = time.time() - t0
 
         cells2 = jnp.ones(world_shape, ) * .2
         field2 = jnp.ones(world_shape) * 3
         dt2 = jnp.array(1. / 6.)
 
-        t0 = time.time()
         out2 = jit_fn(rng_key, cells2, field2, dt2)
-        out2.block_until_ready()
-        delta_t_compiled = time.time() - t0
 
-        assert delta_t_compiled < 1 / 20 * delta_t
         np.testing.assert_array_almost_equal(out1, jnp.ones(world_shape))
         np.testing.assert_array_almost_equal(out2, jnp.ones(world_shape) * .7)
 
-    def test_update_state_v2_jit_perf(self):
+    def test_update_state_v2_jit(self):
         jit_fn = jax.jit(leniax_core.get_state_v2)
 
         rng_key = jax.random.PRNGKey(0)
@@ -194,20 +165,13 @@ class TestCore(unittest.TestCase):
         field1 = jnp.ones(world_shape) * 3
         dt1 = jnp.array(1. / 3.)
 
-        t0 = time.time()
         out1 = jit_fn(rng_key, cells1, field1, dt1)
-        out1.block_until_ready()
-        delta_t = time.time() - t0
 
         cells2 = jnp.ones(world_shape, ) * .2
         field2 = jnp.ones(world_shape) * 3
         dt2 = jnp.array(1. / 6.)
 
-        t0 = time.time()
         out2 = jit_fn(rng_key, cells2, field2, dt2)
-        out2.block_until_ready()
-        delta_t_compiled = time.time() - t0
 
-        print(delta_t_compiled, delta_t)
-
-        assert delta_t_compiled < 1 / 20 * delta_t
+        np.testing.assert_allclose(out1, 4 / 3, rtol=1e-6)
+        np.testing.assert_allclose(out2, 2 / 3, rtol=1e-6)

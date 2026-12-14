@@ -129,7 +129,7 @@ def create_init_cells(
 
 
 def init_and_run(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     config: Dict,
     use_init_cells: bool = True,
     with_jit: bool = True,
@@ -239,7 +239,7 @@ def multi_init_and_run(rng_key, main_config, configs, use_init_cells, fft):
 
 
 def search_for_mutation(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     config: Dict,
     nb_scale_for_stability: int = 1,
     use_init_cells: bool = True,
@@ -317,7 +317,7 @@ def search_for_mutation(
 
 
 def search_for_init(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     config: Dict,
     fft: bool = True,
 ) -> Tuple[Dict, int]:
@@ -384,7 +384,7 @@ def search_for_init(
         # https://jax.readthedocs.io/en/latest/async_dispatch.html
         all_stats['N'].block_until_ready()
 
-        nb_iter_done = all_stats['N']
+        nb_iter_done = int(all_stats['N'][0])
         if current_max < nb_iter_done:
             current_max = nb_iter_done
             best_run = {"N": nb_iter_done, "all_cells": all_cells, "all_stats": all_stats}
@@ -690,8 +690,8 @@ def plot_kernels(save_dir: str, config: Dict):
     # We assume the kernel has the same size on all dimensions
     K_size = Ks.shape[-1]
     K_mid = K_size // 2
-    vmax = Ks.max()
-    vmin = Ks.min()
+    vmax = float(Ks.max())
+    vmin = float(Ks.min())
     fullpath = f"{save_dir}/Ks.png"
     if len(Ks.shape) == 3:
         # 2D kernels
@@ -706,12 +706,12 @@ def plot_kernels(save_dir: str, config: Dict):
             K_to_plot[K_mid:] = 0
             K_to_plot[:, :, K_mid:] = 0
 
-            colors = plt.get_cmap('viridis')(Ks[i] / vmax)
+            colors = np.asarray(plt.get_cmap('viridis')(Ks[i] / vmax))
             colors[:, :, :, 3] = 0.5
 
             axes.append(fig.add_subplot(rows, cols, i + 1, projection='3d'))
             axes[-1].title.set_text(f"kernel K{i}")
-            axes[-1].voxels(K_to_plot, facecolors=colors)
+            axes[-1].voxels(K_to_plot, facecolors=colors)  # type: ignore[attr-defined]
     else:
         raise ValueError('We do not support plotting kernels containing more than 3 dimensions')
     plt.tight_layout()

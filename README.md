@@ -7,26 +7,21 @@ It can also be used to search for creatures, initial conditions, kernels, and gr
 
 ## Installation
 
-### From source
-To install a version from sources, clone the repo
-```
+Use Python 3.11 or 3.12 with [uv](https://docs.astral.sh/uv/). The default environment targets CPU.
+
+```sh
 git clone https://github.com/morgangiraud/leniax
 cd leniax
+uv sync --locked --python 3.12
+uv run --no-sync make test
 ```
 
-Install Leniax library with conda (make sure you have it before typing the following command): `make install`
-
-Then activate the environment: `conda activate leniax`
-
-Finally, install the lib itself: `pip install .`
-
-### Verification
-You can make sure that everything is working fine by running the following command: `make ci`
+For the training and rendering examples, install FFmpeg and run `make install` followed by `uv run --no-sync make ci`. See [installation](docs/installation.md) for other environments.
 
 ## Usage
 
 ### Examples
-We provide multiple commented examples that you can explore in the [examples](examples) folder. See the folder [README.md](examples/README.md) for more information.
+We provide multiple commented examples that you can explore in the [examples](examples) folder.
 
 ### Tutorials
 You can also find multiple tutorials mirroring the examples as notebooks. Check the `Tutorials` section in the [documentation](https://leniax.readthedocs.io).
@@ -77,7 +72,6 @@ Notes:
 - The convolution is a depthwise convolution `feature_count=C` so the number of kernels `K` must satisfy `K = n*C`.
 - The continuous function is applied to all channels. This is where cross-channel interactions happen.
 - The Lenia state is in `[0, 1]`
-w
 For more information about Lenia, please check the [open science Lenia website](https://openlenia.github.io/).
 
 ### Limitations
@@ -121,7 +115,7 @@ To cite this repository:
 }
 ```
 
-In the above BibTeX entry, the version number is intended to be that from leniax/setup.py, and the year corresponds to the project's open-source release.
+In the above BibTeX entry, the version number is intended to be that from pyproject.toml, and the year corresponds to the project's open-source release.
 
 # Contributing
 Leniax has been built thanks to the [lenia research](https://lenia.world) initiative. 

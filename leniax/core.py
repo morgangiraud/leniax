@@ -7,12 +7,12 @@ from jax import lax, jit
 import jax.numpy as jnp
 from typing import Callable, Tuple, Optional
 
-GetStateCallableType = Callable[[jax.random.KeyArray, jnp.ndarray, jnp.ndarray, jnp.ndarray], jnp.ndarray]
+GetStateCallableType = Callable[[jax.Array, jnp.ndarray, jnp.ndarray, jnp.ndarray], jnp.ndarray]
 
 
 @functools.partial(jit, static_argnums=(6, 7, 8))
 def update(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     state: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -243,7 +243,7 @@ def weighted_mean(fields: jnp.ndarray, weights: jnp.ndarray) -> jnp.ndarray:
 
 
 def get_state(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     state: jnp.ndarray,
     field: jnp.ndarray,
     dt: jnp.ndarray,
@@ -273,7 +273,7 @@ def get_state(
 
 
 def get_state_v2(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     state: jnp.ndarray,
     field: jnp.ndarray,
     dt: jnp.ndarray,
@@ -298,7 +298,7 @@ def get_state_v2(
 
 
 def get_state_simple(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     state: jnp.ndarray,
     field: jnp.ndarray,
     dt: jnp.ndarray,

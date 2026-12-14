@@ -100,7 +100,7 @@ def bench(omegaConf: DictConfig) -> None:
     rng_key = leniax_utils.seed_everything(config['run_params']['seed'])
 
     tasks = config['bench']['tasks']
-    if type(tasks) != list:
+    if not isinstance(tasks, list):
         tasks = [tasks]
     burnin = config['bench']['burnin']
     multipliers = config['bench']['multipliers']

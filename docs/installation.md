@@ -1,17 +1,21 @@
 # Installation
 
-## From source
-To install a version from source, clone the repo
-```
+The CPU environment supports Python 3.11 and 3.12. Install [uv](https://docs.astral.sh/uv/) and use the repository lockfile for reproducible searches.
+
+```sh
 git clone https://github.com/morgangiraud/leniax
 cd leniax
+uv sync --locked --python 3.12
+uv run --no-sync make test
 ```
 
-Install Leniax library with conda (make sure you have it before typing the following command): `make install`
+For the complete example suite, first install the FFmpeg executable using your system package manager. The optional training dependencies include TensorFlow, Flax and Optax.
 
-Then activate the environment: `conda activate leniax`
+```sh
+uv sync --locked --extra optim
+uv run --no-sync make ci
+```
 
-Finally, install the lib itself: `pip install .`
+The CPU lock does not require CUDA. For accelerator runs use a separate environment, install the appropriate JAX build matching the locked JAX version and verify the selected device with `python -c "import jax; print(jax.devices())"`.
 
-## Verification
-You can make sure that everything is working fine by running the following command: `make ci`
+For a library-only install in an existing virtual environment use `python -m pip install .`. This resolves compatible versions and does not enforce the development lockfile. Leniax retains pyribs 0.4.0 for compatibility with the original optimizer and archives.

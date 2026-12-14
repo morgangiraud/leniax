@@ -38,7 +38,7 @@ config_path = os.path.join(cdir, '..', 'conf', 'species', '2d', '1c-1k')
 config_name = "config_init_search"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def search(omegaConf: DictConfig) -> None:
     config = leniax_utils.get_container(omegaConf, config_path)
     leniax_utils.set_log_level(config)

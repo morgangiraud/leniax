@@ -18,6 +18,8 @@ import numpy as np
 import jax.numpy as jnp
 import optax
 import flax.linen as nn
+from flax import config as flax_config
+from flax.core import pop
 from flax.training import checkpoints, train_state
 from typing import Tuple, Callable
 
@@ -103,10 +105,10 @@ def save_checkpoint(save_dir, state):
 ###
 cdir = os.path.dirname(os.path.realpath(__file__))
 config_path = os.path.join(cdir, '..', 'experiments', '019_neural_lenia')
-config_name = "config"
+config_name = "nca"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def run(omegaConf: DictConfig) -> None:
     config = leniax_utils.get_container(omegaConf, config_path)
     leniax_utils.set_log_level(config)
@@ -129,12 +131,12 @@ def run(omegaConf: DictConfig) -> None:
     cells_shape = [nb_init, C] + world_size
 
     # We load the target image
-    img = PIL.Image.open(os.path.join(config_path, 'emoji_u1f98e.png'))
+    source = PIL.Image.open(os.path.join(config_path, 'emoji_u1f98e.png'))
     p = 16
-    img.thumbnail([world_size[0] - 2 * p, world_size[1] - 2 * p], PIL.Image.ANTIALIAS)
-    img = np.float32(img) / 255.
-    img[..., :3] *= img[..., 3:]  # premultiply RGB by Alpha
-    img = jnp.pad(img, pad_width=[[p, p], [p, p], [0, 0]])
+    source.thumbnail((world_size[0] - 2 * p, world_size[1] - 2 * p), PIL.Image.Resampling.LANCZOS)
+    pixels = np.asarray(source, dtype=np.float32) / 255.
+    pixels[..., :3] *= pixels[..., 3:]  # premultiply RGB by Alpha
+    img = jnp.pad(pixels, pad_width=[[p, p], [p, p], [0, 0]])
     img = jnp.moveaxis(img, -1, 0)[jnp.newaxis]  # [1, C, H, W]
     targets = {'cells': img}
 
@@ -158,10 +160,10 @@ def run(omegaConf: DictConfig) -> None:
 
     # Initialize the model
     get_potential_fn = leniax_helpers.build_get_potential_fn(K.shape, fft=False)
-    ca = CAModel(features=[128, C], fire_rate=.5, K=K, get_potential_fn=get_potential_fn)
+    ca = CAModel(features=(128, C), fire_rate=.5, K=K, get_potential_fn=get_potential_fn)
     rng_key, subkey = jax.random.split(rng_key)
     variables = ca.init(rng_key, subkey, jnp.ones(cells_shape))
-    vars, params = variables.pop('params')
+    vars, params = pop(variables, 'params')
     del variables  # Delete variables to avoid wasting resources
 
     # Make the optimizer
@@ -216,4 +218,6 @@ def run(omegaConf: DictConfig) -> None:
 
 
 if __name__ == '__main__':
+    # Keep the single-file Flax checkpoint format used by the original examples.
+    flax_config.update("flax_use_orbax_checkpointing", False)
     run()

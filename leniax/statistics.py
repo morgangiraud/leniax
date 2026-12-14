@@ -1,4 +1,3 @@
-import functools
 import jax
 import jax.numpy as jnp
 from jax import jit
@@ -131,7 +130,7 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
 ###
 # Heuristics
 ###
-@functools.partial(jit, static_argnums=(1, ))
+@jit
 def check_heuristics(stats: Dict[str, jnp.ndarray]) -> jnp.ndarray:
     """Check heuristics on statistic data
 

@@ -7,8 +7,8 @@ from .loader import make_array_compressible
 from .perlin import generate_perlin_noise_2d
 
 
-def random_uniform(rng_key: jax.random.KeyArray, nb_init: int, world_size: List[int], R: float,
-                   gf_params: List) -> Tuple[jax.random.KeyArray, jnp.ndarray]:
+def random_uniform(rng_key: jax.Array, nb_init: int, world_size: List[int], R: float,
+                   gf_params: List) -> Tuple[jax.Array, jnp.ndarray]:
     """Random uniform initial state
 
     Args:
@@ -33,12 +33,12 @@ def random_uniform(rng_key: jax.random.KeyArray, nb_init: int, world_size: List[
 
 
 def perlin(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     nb_init: int,
     world_size: List[int],
     R: float,
     gf_params: List,
-) -> Tuple[jax.random.KeyArray, jnp.ndarray]:
+) -> Tuple[jax.Array, jnp.ndarray]:
     """Perlin noise initial state
 
     Args:
@@ -78,12 +78,12 @@ def perlin(
 
 
 def cropped_perlin(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     nb_init: int,
     world_size: List[int],
     R: float,
     gf_params: List,
-) -> Tuple[jax.random.KeyArray, jnp.ndarray]:
+) -> Tuple[jax.Array, jnp.ndarray]:
     """Cropped Perlin noise initial state
 
     Args:

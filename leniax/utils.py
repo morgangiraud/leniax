@@ -12,6 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 from fractions import Fraction
 from PIL import Image
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from typing import Tuple, List, Dict, Any
 from omegaconf import DictConfig, OmegaConf
 
@@ -74,7 +75,7 @@ def get_container(omegaConf: DictConfig, main_path: str) -> Dict:
 
     if 'colormaps' not in config['render_params']:
         config['render_params']['colormaps'] = ['extended']
-    if type(config['render_params']['colormaps']) == str:
+    if isinstance(config['render_params']['colormaps'], str):
         config['render_params']['colormaps'] = [config['render_params']['colormaps']]
 
     if 'update_fn_version' in config['world_params']:
@@ -103,7 +104,7 @@ def update_config_v1_v2(config: Dict) -> Dict:
     old_k_register = {0: 'poly_quad', 1: 'gauss_bump', 2: 'step', 3: 'staircase', 4: 'gauss'}
     new_kernels_params = []
     for kernel_params in config['kernels_params']['k']:
-        if type(kernel_params['b']) == str:
+        if isinstance(kernel_params['b'], str):
             bs = st2fracs2float(kernel_params['b'])
         else:
             bs = kernel_params['b']
@@ -169,9 +170,9 @@ def get_param(dic: Dict, key_string: str) -> Any:
 
     if isinstance(dic, jnp.ndarray):
         return float(jnp.mean(dic))
-    elif type(dic) == int or type(dic) == float:
+    elif isinstance(dic, (int, float)):
         return float(dic)  # type: ignore
-    elif type(dic) == str:
+    elif isinstance(dic, str):
         return dic  # type: ignore
     else:
         raise ValueError(f"dic type {type(dic)} not supported")
@@ -228,7 +229,7 @@ def st2fracs2float(st: str) -> List[float]:
 ###
 # Animals
 ###
-def merge_cells(cells: jnp.ndarray, other_cells: jnp.ndarray, offset: List[int] = None) -> jnp.ndarray:
+def merge_cells(cells: jnp.ndarray, other_cells: jnp.ndarray, offset: List[int] | None = None) -> jnp.ndarray:
     """Merge cells together using addition
 
     Args:
@@ -360,7 +361,6 @@ def center_and_crop(cells: jnp.ndarray) -> jnp.ndarray:
     """
     world_size = cells.shape[1:]
     axes = tuple(range(-len(world_size), 0, 1))
-    midpoint = jnp.expand_dims(jnp.asarray([size // 2 for size in world_size]), axis=axes)
 
     pre_shift_idx = [0] * len(world_size)
     for i in range(0, len(world_size)):
@@ -368,7 +368,7 @@ def center_and_crop(cells: jnp.ndarray) -> jnp.ndarray:
         axes_to_colapse.pop(i + 1)
         check_zero = ~jnp.all(cells == 0, axis=axes_to_colapse)
         if check_zero[0] and check_zero[-1] and not check_zero.prod():
-            pre_shift_idx[i] = int(midpoint[0])
+            pre_shift_idx[i] = world_size[i] // 2
 
     cells, _, _ = center_world(
         cells[jnp.newaxis],  # Adding the batch axis
@@ -391,7 +391,7 @@ def center_and_crop(cells: jnp.ndarray) -> jnp.ndarray:
 ###
 # VIZ
 ###
-def get_image(cells_buffer: np.ndarray, pixel_size: int, colormap) -> Image:
+def get_image(cells_buffer: np.ndarray, pixel_size: int, colormap) -> Image.Image:
     """Convert a numpy array into a PIL image
 
     Args:
@@ -415,16 +415,17 @@ def get_image(cells_buffer: np.ndarray, pixel_size: int, colormap) -> Image:
         final_img = Image.fromarray(rgba_uint8, 'RGBA')
     elif nb_world_dims == 3:
         fig = plt.figure()
-        ax = fig.gca()
-        ax.axis('off')
+        ax = fig.add_subplot(projection="3d")
+        ax.axis("off")
         fig.tight_layout(pad=0)
-        ax.margins(0)
-        colors = plt.get_cmap('viridis')(cells_buffer)
-        colors[:, :, :, 3] = 0.5
-        ax.voxels(cells_buffer, facecolors=colors)
-        fig.canvas.draw()
-        image_from_plot = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
-        final_img = image_from_plot.reshape(fig.canvas.get_width_height()[::-1] + (3, ))
+        volume = np.asarray(cells_buffer).max(axis=0)
+        colors = np.asarray(plt.get_cmap("viridis")(volume))
+        colors[..., 3] = 0.5
+        ax.voxels(volume > EPSILON, facecolors=colors)  # type: ignore[attr-defined]
+        canvas = FigureCanvasAgg(fig)
+        canvas.draw()
+        final_img = Image.fromarray(np.asarray(canvas.buffer_rgba()).copy())
+        plt.close(fig)
     else:
         raise ValueError("nb_world_dims > 3 not supported")
 
@@ -609,7 +610,7 @@ def set_log_level(config: Dict):
 ###
 # Random
 ###
-def seed_everything(seed: int) -> jax.random.KeyArray:
+def seed_everything(seed: int) -> jax.Array:
     """Seed all the depedencies used by Leniax
 
     Args:

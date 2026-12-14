@@ -14,7 +14,7 @@ from .constant import EPSILON, START_CHECK_STOP
 
 
 def run(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     cells: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -118,7 +118,7 @@ def run(
 
 @functools.partial(jit, static_argnums=(6, 7, 8, 9))
 def run_scan(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     cells0: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -167,7 +167,7 @@ def run_scan(
 @functools.partial(jit, static_argnums=(6, 7, 8, 9))
 @functools.partial(vmap, in_axes=(None, 0, 0, 0, 0, 0, None, None, None, None), out_axes=0)
 def run_scan_mem_optimized(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     cells0: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -220,7 +220,7 @@ def run_scan_mem_optimized(
 )
 @functools.partial(vmap, in_axes=(None, 0, 0, 0, 0, 0, None, None, None, None), out_axes=0)
 def run_scan_mem_optimized_pmap(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     cells0: jnp.ndarray,
     K: jnp.ndarray,
     gf_params: jnp.ndarray,
@@ -364,7 +364,7 @@ def make_pipeline_fn(
     max_run_iter: int,
     dt: float,
     apply_fn: Callable,
-    loss_fn: Callable[[jax.random.KeyArray, Tuple, Tuple], Tuple[jnp.ndarray, ...]],
+    loss_fn: Callable[[jax.Array, Tuple, Tuple], Tuple[jnp.ndarray, ...]],
     keep_intermediary_data: bool = False,
     keep_all_timesteps: bool = True,
 ):

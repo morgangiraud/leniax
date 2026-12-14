@@ -20,6 +20,8 @@ import numpy as np
 import jax.numpy as jnp
 import optax
 import flax.linen as nn
+from flax import config as flax_config
+from flax.core import pop
 from flax.training import checkpoints, train_state
 import matplotlib.pyplot as plt
 from typing import Tuple, Callable
@@ -89,7 +91,7 @@ config_path = os.path.join(cdir, '..', 'conf', 'species', '2d', '1c-1k')
 config_name = "orbium"
 
 
-@hydra.main(config_path=config_path, config_name=config_name)
+@hydra.main(version_base="1.1", config_path=config_path, config_name=config_name)
 def run(omegaConf: DictConfig) -> None:
     config = leniax_utils.get_container(omegaConf, config_path)
     leniax_utils.set_log_level(config)
@@ -174,7 +176,7 @@ def run(omegaConf: DictConfig) -> None:
     steper = Step(K.shape, kernel_init, gf_params, kwpc, update_fn)  # type: ignore
     rng_key, params_key, subkey = jax.random.split(rng_key, 2 + 1)
     variables = steper.init(params_key, subkey, jnp.ones(all_init_cells.shape), 1.)
-    vars, params = variables.pop('params')
+    vars, params = pop(variables, 'params')
     del variables  # Delete variables to avoid wasting resources
 
     # Make the optimizer
@@ -257,4 +259,6 @@ def run(omegaConf: DictConfig) -> None:
 
 
 if __name__ == '__main__':
+    # Keep the single-file Flax checkpoint format used by the original examples.
+    flax_config.update("flax_use_orbax_checkpointing", False)
     run()

@@ -31,7 +31,7 @@ class LeniaIndividual(object):
     fitness: float
     features: List[float]
     qd_config: Dict
-    rng_key: jax.random.KeyArray
+    rng_key: jax.Array
     params: List
 
     def __init__(self, config: Dict, rng_key, params: List = []):
@@ -47,7 +47,7 @@ class LeniaIndividual(object):
             for gene in genotype:
                 leniax_utils.get_param(self.qd_config, gene['key'])
 
-    def set_init_props(self, rng_key: jax.random.KeyArray, best_init_idxs: List[int]):
+    def set_init_props(self, rng_key: jax.Array, best_init_idxs: List[int]):
         self.qd_config['algo']['init_rng_key'] = rng_key.tolist()  # type: ignore
         self.qd_config['algo']['best_init_idxs'] = best_init_idxs
 

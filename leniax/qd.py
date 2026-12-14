@@ -5,6 +5,7 @@ import pickle
 import json
 import math
 import matplotlib.pyplot as plt
+from matplotlib.collections import LineCollection
 from multiprocessing import get_context
 import logging
 from absl import logging as absl_logging
@@ -15,7 +16,7 @@ import numpy as np
 
 from ribs.archives import ArchiveBase
 from ribs.archives import GridArchive, CVTArchive
-from ribs.visualize import grid_archive_heatmap, cvt_archive_heatmap, parallel_axes_plot
+from ribs.visualize import grid_archive_heatmap, cvt_archive_heatmap
 from ribs.optimizers import Optimizer
 
 from . import utils as leniax_utils
@@ -81,7 +82,7 @@ def get_dynamic_args(
     qd_config: Dict,
     leniax_sols: List[LeniaIndividual],
     fft: bool = True
-) -> Tuple[jax.random.KeyArray, Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]]:
+) -> Tuple[jax.Array, Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]]:
     """Prepare dynamic arguments to be used in parrallel simulations
 
     Args:
@@ -189,7 +190,7 @@ def update_individuals(
 
 
 def run_qd_search(
-    rng_key: jax.random.KeyArray,
+    rng_key: jax.Array,
     qd_config: Dict,
     optimizer: Optimizer,
     fitness_domain: Tuple[int, int],
@@ -518,7 +519,20 @@ def save_parallel_axes_plot(archive: ArchiveBase, fitness_domain: Tuple, fullpat
     """
     fig, ax = plt.subplots(figsize=(8, 6))
 
-    parallel_axes_plot(archive, vmin=fitness_domain[0], vmax=fitness_domain[1], ax=ax, sort_archive=True)
+    # pyribs 0.4 calls Figure.colorbar without an axis, which modern Matplotlib rejects.
+    elites = archive.as_pandas(include_solutions=False).sort_values("objective")
+    values = elites.batch_behaviors()
+    low, high = archive.lower_bounds, archive.upper_bounds
+    normalized = (values - low) / (high - low)
+    x = np.arange(archive.behavior_dim)
+    segments = np.stack([np.broadcast_to(x, normalized.shape), normalized], axis=-1)
+    lines = LineCollection(segments, cmap="magma", alpha=0.8)
+    lines.set_array(elites.batch_objectives())
+    lines.set_clim(*fitness_domain)
+    ax.add_collection(lines)
+    ax.set_xticks(x, [f"behavior_{i} [{lo:g}, {hi:g}]" for i, (lo, hi) in enumerate(zip(low, high))])
+    ax.set(xlim=(0, max(1, len(x) - 1)), ylim=(0, 1), ylabel="Fraction of behavior range")
+    fig.colorbar(lines, ax=ax, orientation="horizontal", label="Fitness")
 
     plt.tight_layout()
     fig.savefig(fullpath)
@@ -549,7 +563,7 @@ def save_emitter_samples(
     ax.set_ylim(lower_bounds[1], upper_bounds[1])
 
     t = ax.scatter(bcs_jnp.T[0], bcs_jnp.T[1], c=fits, cmap="magma", vmin=fitness_domain[0], vmax=fitness_domain[1])
-    ax.figure.colorbar(t, ax=ax, pad=0.1)
+    fig.colorbar(t, ax=ax, pad=0.1)
 
     ax.set_title(title)
     ax.set_xlabel("x")

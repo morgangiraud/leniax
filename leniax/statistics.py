@@ -1,24 +1,34 @@
+from collections.abc import Iterable
+
 import jax
 import jax.numpy as jnp
 from jax import jit
 from typing import List, Dict, Callable, Tuple
 
 from .constant import EPSILON
+from .shape import shape_signals
 from .utils import center_world
 
 
-def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
+def build_compute_stats_fn(world_params: Dict, render_params: Dict, *, descriptors: Iterable[str] | None = None) -> Callable:
     """Build a function that computes per-frame statistics.
 
     Args:
-        world_params: World parameters dictrionnary.
-        render_params: Render parameters dictrionnary.
+        world_params: World parameters.
+        render_params: Render parameters.
+        descriptors: Per-frame names to return alongside the three stopping
+            statistics. Omit to keep the original set of diagnostics. The
+            optional compactness and anisotropy measures sum mass over channels.
 
     Returns:
         The compute statistics function
     """
 
     world_size = render_params['world_size']
+    requested = None if descriptors is None else frozenset(descriptors) | {'mass', 'channel_mass', 'mass_volume'}
+    include_shape = requested is not None and bool(requested & {'compactness', 'anisotropy'})
+    if include_shape and len(world_size) != 2:
+        raise ValueError('Compactness and anisotropy require a 2D world')
     R = world_params['R']
     default_dt = 1. / world_params['T']
 
@@ -115,6 +125,12 @@ def build_compute_stats_fn(world_params: Dict, render_params: Dict) -> Callable:
             'inertia': inertia,
             'potential_volume': potential_volume,
         }
+        if include_shape:
+            stats.update(shape_signals(cells.sum(axis=1), jnp))
+        if requested is not None:
+            # Filter inside jit so XLA can eliminate unused reductions while
+            # preserving the exact centering and carry for the stopping rules.
+            stats = {name: stats[name] for name in requested}
 
         shift_idx = mass_centroid.astype(jnp.int32).T
         world_shape = jnp.array(cells.shape[2:], dtype=jnp.int32)

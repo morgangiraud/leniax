@@ -1,7 +1,24 @@
 # How behavioral signals change what CMA-ME discovers
 
-**Compactness × coherent speed (E4) is the pilot choice for discovering movers.**
-It found 156 coherently translating survivors per run on average, compared with 32 for density × volume (E1). It also covered the most cells in a shared evaluation grid. **Compactness × deformation (E6)** was more variable but led on recovery from fresh starts.
+**Use density × volume (E1) for broad coverage and compactness × coherent speed (E4) for movers.** Compactness × deformation (E6) is the most promising compromise. It found many movers while retaining a wider variety of shapes and activity than E4. The available runs leave the relative ranking of E1 and E6 open.
+
+## What changed with a larger budget
+
+The 21 pilot runs finished. The larger study stopped with five completed searches and five partial checkpoints out of 15 planned runs. All ten had passed **131,072 candidates**. We compared the winners available by that point in every run. The results below are descriptive means across the listed seeds, with [per-seed measurements at three budgets](checkpoints.csv).
+
+| Search | Seeds | At 1,024 | Shared cells at 16,384 candidates | At 65,536 | At 131,072 | Movers at 131,072 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| E1 · density × volume | 4, 6, 7 | 506.7 | 44.7 | 80.0 | 101.0 | 120.0 |
+| E4 · compactness × coherent speed | 4, 5, 7, 8 | 387.3 | 47.5 | 64.0 | 69.5 | 287.3 |
+| E6 · compactness × deformation | 5, 6, 8 | 572.7 | 40.3 | 74.7 | 99.7 | 231.3 |
+
+**Matched comparisons at 131,072 candidates** give a clearer picture than the overall means.
+
+- **E1 and E4, seeds 4 and 7.** E1 covered 103 and 102 shared cells versus 70 and 71 for E4. E4 found 284 and 303 coherent movers versus 126 and 117 for E1. The pilot's early coverage advantage for E4 disappeared as the budget grew.
+- **E6 and E4, seeds 5 and 8.** E6 covered 101 and 108 cells versus 70 and 67. E4 found 275 and 287 movers versus 218 and 251. E6 added 15 and 12 previously unseen cells in the final quarter versus 1 and 3 for E4.
+- **E1 and E6, seed 6 only.** E1 covered 98 cells versus 90 for E6. E6 found 225 movers versus 117 for E1. The low-confidence fraction is higher for E6. Across all three E6 checkpoints 655 of 1,718 winners lacked a reliable translation.
+
+**How the cutoff works.** The archive keeps the first winner of a fitness tie. A winner at the survival cap cannot be displaced. Its initialization key identifies its candidate index in the deterministic random stream. All 5,717 saved full-length entries replayed successfully, and 4,787 were present by the cutoff. Only full-length winners can be recovered this way. The [five completed runs](completed.csv) also have 4,096-step and fresh-start checks, but their seeds do not overlap between axes. Those checks cannot establish which pair is more robust. The stopping point was chosen after seeing the pilot and some longer runs. These data support an engineering choice, with too few matched seeds for a definitive ranking.
 
 ![Per-seed results for the seven search representations](pilot.png)
 
@@ -50,10 +67,10 @@ export XLA_PYTHON_CLIENT_PREALLOCATE=false
 
 The pilot used one visible GPU per process. Open `outputs/signals-pilot/index.html` for the comparison and **Project clips** in a gallery to inspect other axes. The original search bins retain their calibrated coordinates. Clip projections use raw values and exclude missing measurements.
 
-The larger comparison uses the two highest mean shared-grid scores among the new pairs plus the E1 baseline, with five new seeds and 16 times the candidate budget.
+The planned larger comparison uses the two highest mean shared-grid scores among the new pairs plus the E1 baseline, with five new seeds and 16 times the candidate budget. The following commands describe a complete replication. The cutoff command can also score partial runs once each saved archive contains evidence that the cutoff was reached.
 
 ```sh
 .venv-gpu/bin/python -m tools.search_signals --device gpu --chunk 256 --budget 262144 \
   --experiments E1 E4 E6 --seeds 4 5 6 7 8 --output outputs/signals-validation
-.venv-gpu/bin/python -m tools.score_signals --device gpu --validate --batch-size 64 --output outputs/signals-validation
+.venv-gpu/bin/python -m tools.score_signals --device gpu --cutoff 131072 --batch-size 64 --output outputs/signals-validation
 ```

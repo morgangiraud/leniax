@@ -66,12 +66,11 @@ def _robustness(cfg, winners, batch_size):
     return dict(persistent_4096=persistent, regenerated=regenerated)
 
 
-def _early_keys(cfg):
-    """Recover the keys from the first 75% of candidates, including partial batches."""
+def _candidate_keys(cfg):
+    """Recreate the ordered candidate keys, including the last partial batch."""
     algo = cfg['algo']
     key = utils.seed_everything(cfg['run_params']['seed'])
     full, tail = divmod(algo['budget'], algo['batch_size'])
-    cutoff = 3 * algo['budget'] // 4
 
     def split(key, _):
         keys = jax.random.split(key, 1 + algo['batch_size'])
@@ -79,27 +78,47 @@ def _early_keys(cfg):
 
     key, keys = jax.lax.scan(split, key, None, length=full)
     prefix = np.asarray(keys).reshape(-1, 2)
-    if tail and cutoff > len(prefix):
+    if tail:
         prefix = np.concatenate((prefix, np.asarray(jax.random.split(key, 1 + tail))[1:]))
-    return set(map(tuple, prefix[:cutoff]))
+    return prefix
 
 
-def score(path, batch_size, validate=False):
+def _cutoff_winners(grid, cutoff):
+    """A full-length winner persists because an equal score never replaces it."""
+    cfg = grid.qd_config
+    horizon = cfg['run_params']['max_run_iter']
+    keys = _candidate_keys(cfg)
+    if not 0 < cutoff <= len(keys):
+        raise ValueError('Cutoff must be positive and within the configured budget')
+    order = {tuple(key): i for i, key in enumerate(keys.tolist(), 1)}
+    if len(order) != len(keys):
+        raise ValueError('Cannot recover discovery order with duplicate random keys')
+    entries = [(order[tuple(e.metadata['algo']['init_rng_key'])], e) for e in grid.elites.values()]
+    if max((i for i, _ in entries), default=0) < cutoff:
+        raise ValueError('Checkpoint does not prove the requested cutoff was reached')
+    return [e for i, e in entries if i <= cutoff and e.fitness == horizon]
+
+
+def score(path, batch_size, validate=False, cutoff=None):
     # final.json is also written at intermediate checkpoints.
     metrics = path.with_name('metrics.json')
-    if not metrics.is_file():
+    if cutoff is None and not metrics.is_file():
         raise ValueError(f'Incomplete search, missing {metrics}')
     grid = GridArchive.load(path)
     cfg = grid.qd_config
     run, algo = cfg['run_params'], cfg['algo']
-    history = json.loads(metrics.read_text())['Archive Size']
-    if history['x'][-1] != math.ceil(algo['budget'] / algo['batch_size']) or history['y'][-1] != len(grid.elites):
-        raise ValueError(f'Incomplete or inconsistent search at {path}')
     horizon = run['max_run_iter']
     if horizon < 128:
         raise ValueError('The evaluation needs the final 128 simulation steps')
-    winners = [e for e in grid.elites.values() if e.fitness == horizon]
-    early_keys = _early_keys(cfg)
+    if cutoff is None:
+        history = json.loads(metrics.read_text())['Archive Size']
+        if history['x'][-1] != math.ceil(algo['budget'] / algo['batch_size']) or history['y'][-1] != len(grid.elites):
+            raise ValueError(f'Incomplete or inconsistent search at {path}')
+        winners = [e for e in grid.elites.values() if e.fitness == horizon]
+    else:
+        winners = _cutoff_winners(grid, cutoff)
+    budget = algo['budget'] if cutoff is None else cutoff
+    early_keys = set(map(tuple, _candidate_keys(cfg)[:3 * budget // 4]))
     cells, early_cells = set(), set()
     counts = dict(verified=0, movers=0, stationary=0, uncertain=0, multipart=0, motion_bin_changes=0)
     for elite, clip, _, _, _ in atlas_replay.replay(cfg, winners, frames=64, stride=2, batch_size=batch_size):
@@ -129,8 +148,9 @@ def score(path, batch_size, validate=False):
         counts['motion_bin_changes'] += int(grid.get_index(replayed) != grid.get_index(elite.features))
     if validate:
         counts.update(_robustness(cfg, winners, batch_size))
-    return dict(experiment=path.parent.parent.name, seed=run['seed'], budget=algo['budget'], horizon=horizon,
-                occupied=len(grid.elites), survivors=len(winners), common_cells=len(cells), final_quarter=len(cells - early_cells), **counts)
+    return dict(experiment=path.parent.parent.name, seed=run['seed'], budget=budget, horizon=horizon,
+                occupied=len(grid.elites) if cutoff is None else None, survivors=len(winners),
+                common_cells=len(cells), final_quarter=len(cells - early_cells), **counts)
 
 
 def main():
@@ -139,6 +159,7 @@ def main():
     parser.add_argument('--device', choices=('cpu', 'gpu'), default='cpu')
     parser.add_argument('--batch-size', type=int, default=24)
     parser.add_argument('--validate', action='store_true', help='Replay winners to 4,096 and test fresh starts')
+    parser.add_argument('--cutoff', type=int, help='Reconstruct only full-length winners through this candidate number from saved checkpoints')
     parser.add_argument('archives', type=Path, nargs='*', help='Defaults to E*/seed-*/final.json inside the output folder')
     args = parser.parse_args()
     paths = args.archives or [folder / 'final.json' for folder in sorted(args.output.glob('E*/seed-*/'))]
@@ -147,11 +168,12 @@ def main():
     rows = []
     with jax.default_device(qd.search_devices(args.device)[0]):
         for path in paths:
-            row = score(path, args.batch_size, args.validate)
+            row = score(path, args.batch_size, args.validate, args.cutoff)
             print(row, flush=True)
             rows.append(dict(**row, replay_device=args.device))
     args.output.mkdir(exist_ok=True, parents=True)
-    with (args.output / 'scores.csv').open('w', newline='') as handle:
+    filename = 'scores.csv' if args.cutoff is None else f'scores-{args.cutoff}.csv'
+    with (args.output / filename).open('w', newline='') as handle:
         writer = csv.DictWriter(handle, fieldnames=rows[0])
         writer.writeheader()
         writer.writerows(rows)

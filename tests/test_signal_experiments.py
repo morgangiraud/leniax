@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 
 from leniax import qd, utils
-from leniax.map_elites import GridArchive
-from tools.score_signals import _early_keys, evaluation_cell
+from leniax.map_elites import Elite, GridArchive
+from tools.score_signals import _candidate_keys, _cutoff_winners, evaluation_cell
 from tools.search_signals import BOUNDS
 
 
@@ -37,7 +37,20 @@ def test_discovery_cutoff_matches_candidate_keys(budget, batch):
     for i in range(0, budget, batch):
         key, *candidates = jax.random.split(key, 1 + min(batch, budget - i))
         keys.extend(tuple(k.tolist()) for k in candidates)
-    assert _early_keys(cfg) == set(keys[:3 * budget // 4])
+    np.testing.assert_array_equal(_candidate_keys(cfg), keys)
+
+
+def test_cutoff_only_counts_survivors_already_present():
+    cfg = {'algo': {'batch_size': 4, 'budget': 12}, 'run_params': {'seed': 1, 'max_run_iter': 128},
+           'grid': {'features_domain': [[0., 1.]], 'shape': [4]}}
+    keys = _candidate_keys(cfg)
+    grid = GridArchive(cfg)
+    for i, feature, fitness in [(0, .1, 10), (1, .5, 128), (4, .1, 128), (5, .5, 128), (7, .9, 40)]:
+        grid.add(Elite([i], fitness, [feature], {'algo': {'init_rng_key': keys[i].tolist()}}))
+    assert [e.solution for e in _cutoff_winners(grid, 4)] == [[1]]
+    assert [e.solution for e in _cutoff_winners(grid, 8)] == [[4], [1]]
+    with pytest.raises(ValueError, match='does not prove'):
+        _cutoff_winners(grid, 9)
 
 
 def test_evaluation_cell_is_invariant_to_world_seam():

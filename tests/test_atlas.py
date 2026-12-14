@@ -19,6 +19,7 @@ def _grid():
         'algo': {'algorithm': 'cma_me', 'budget': 20},
         'grid': {'shape': [8, 8], 'features_domain': [[0, 1], [0, 10]]},
         'phenotype': ['behaviours.mass_density', 'behaviours.mass_volume'],
+        'world_params': {'R': 2, 'T': 10, 'nb_channels': 1},
         'run_params': {'max_run_iter': 8, 'nb_init_search': 3, 'seed': 1},
         'render_params': {'world_size': [8, 8]},
         'main_path': '/private/path',
@@ -26,7 +27,8 @@ def _grid():
     }
     grid = GridArchive(config)
     for t, v in [(8, 1), (8, 4), (7, 6), (0, 10)]:
-        grid.add(Elite([v], t, [.4, v], {'main_path': '/private/path', 'algo': {'init_rng_key': [v, 1]}}))
+        meta = {'main_path': '/private/path', 'algo': {'init_rng_key': [v, 1]}, 'world_params': dict(config['world_params'], T=v)}
+        grid.add(Elite([v], t, [.4, v], meta))
     return grid
 
 
@@ -81,6 +83,10 @@ def test_gallery_cache_and_shared_metrics(tmp_path, monkeypatch):
     data = _payload(page)
     assert len(data['bins']) == 4
     assert len(data['specimens']) == len(calls) == 2
+    for entry in data['specimens']:
+        assert entry['signals']['coherent_speed'] is None
+        assert 'compactness' in entry['signals']
+        assert set(entry['stats']) == {'mass_speed', 'mass_volume', 'mass_density'}
     assert data['config']['note'] == _grid().qd_config['note']
     atlas.build_atlas(archive)
     assert len(calls) == 2
@@ -101,6 +107,25 @@ def test_gallery_cache_and_shared_metrics(tmp_path, monkeypatch):
     atlas.build_atlas(archive, device=jax.devices()[0], frames=4, ids=[1], output=run / 'pick.html')
     assert len(calls) == 3
     assert archive.read_bytes() == original
+
+
+def test_clip_signals_use_individual_time_scale(tmp_path, monkeypatch):
+    archive = tmp_path / 'final.json'
+    _grid().save(archive)
+
+    def fake_replay(config, elites, **options):
+        for elite in elites:
+            yield elite, np.zeros((4, 8, 8), np.uint8), 0, 8, dict(mass_density=.4, mass_volume=elite.features[1], mass_speed=.2)
+
+    def signals(clip, stride, radius, time_scale):
+        assert clip.shape == (4, 8, 8) and clip.dtype == np.uint8
+        assert (stride, radius) == (1, 2)
+        return {'coherent_speed': time_scale}
+
+    monkeypatch.setattr(atlas.atlas_replay, 'replay', fake_replay)
+    monkeypatch.setattr(atlas, 'clip_signals', signals)
+    data = _payload(atlas.build_atlas(archive, stride=1))
+    assert {s['id']: s['signals']['coherent_speed'] for s in data['specimens']} == {1: 1, 2: 4}
 
 
 def test_drift_keeps_map_but_excludes_clip(tmp_path, monkeypatch):

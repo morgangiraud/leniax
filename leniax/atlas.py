@@ -19,11 +19,12 @@ import numpy as np
 from PIL import Image
 
 from . import atlas_replay, qd
+from .behavior import clip_signals
 from .map_elites import GridArchive
 
 ASSETS = Path(__file__).with_name('assets')
 LOGGER = logging.getLogger(__name__)
-CLIP_VERSION = 1  # Bump when the encoding or framing in _pack changes.
+CLIP_VERSION = 2  # Bump when the encoding, framing or derived clip data changes.
 
 
 def _json(data) -> str:
@@ -149,7 +150,12 @@ def _clips(grid, selected, directory, device, frames, stride, batch_size, refres
                 skipped.append(i)
                 LOGGER.warning('Skipping #%d, replay lasted %d steps, archive recorded %g', i, actual, e.fitness)
                 continue
-            _write(paths[i], _json(_pack(clip, first, descriptors)))
+            packed = _pack(clip, first, descriptors)
+            # These estimates use the sampled, quantized display frames. Keep
+            # them separate from replay means and the original search axes.
+            world = e.metadata['world_params']
+            packed['signals'] = clip_signals(clip, stride, world['R'], world['T'])
+            _write(paths[i], _json(packed))
     specimens = []
     for i in selected:
         if i not in skipped:

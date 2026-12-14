@@ -130,12 +130,16 @@ density × volume grids. Each uses 64 × 64 bins. The original search coverage
 depends on the selected axes and bounds. A filled bin can contain a visually
 similar creature to its neighbors. The preview strip shows examples ordered by speed.
 
+- **Project clips** onto any pair of available measures. Use **Next in bin**
+  to see examples that overlap, then **Search grid** to return to the
+  original archive. Projections count only clips with both measurements.
 - **Browse** the overview, sort by speed, volume, density, lifetime or visible
   change, or pick a bin on the behavior map. Visible change is the mean
   absolute pixel difference across consecutive samples.
 - **Inspect** with Mono, Density and Full field to see the 8-bit values in
   world coordinates. Multi-channel displays take the maximum across channels.
-  Statistics always use the original floating-point simulation.
+  Density, volume and centroid speed use the floating-point replay.
+  **Clip estimates** use sampled 8-bit frames.
 - **Compose** with Follow, Relief or Trails. Drag to reframe, zoom with + and −,
   and scrub to select a frame. Export a 2048 px PNG with a solid or transparent
   background, a 384 px GIF, or a 1024 px WebM in a browser with WebCodecs.
@@ -172,6 +176,35 @@ include shorter runs, `--limit` for a smaller preview, and `--batch-size` to
 control replay memory. The adjacent `.atlas-cache` contains regenerable
 grayscale data. `--refresh` bypasses it. Recoloring and exporting run entirely
 in the browser. Set `other.atlas=false` on a search to save only its numerical results.
+
+#### Behavioral signals
+
+The original presets keep their search axes. For example, this small search
+uses density and spatial compactness with the existing CMA-ME optimizer.
+
+```sh
+uv run python examples/qd_cmame.py algo.budget=128 algo.batch_size=16 \
+  'phenotype=[behaviours.mass_density,behaviours.compactness]' \
+  'grid.features_domain=[[0,1],[0,1.05]]'
+```
+
+| Measure after `behaviours.` | Interpretation |
+| --- | --- |
+| `compactness` | Effective area relative to spatial spread. A small filled disk scores close to one. Long bands and separated bodies score lower. |
+| `anisotropy` | Contrast between the main spatial variances. Values near one indicate a strong preferred axis. |
+| `coherent_speed` | Best common translation in kernel radii per unit of time, when the match is strong. |
+| `deformation` | One minus the peak correlation after translation. Rotation, shape change and inconsistent movement can all increase it. |
+| `motion_confidence` | Peak normalized correlation. This is complementary to deformation. |
+
+Shape measures use periodic 2D coordinates. Search sums channels before
+measuring each valid frame and averages the last 128. Atlas estimates use
+the displayed maximum across channels. Temporal measures replay the first
+longest-lived start with a deterministic 2D update. The default comparison
+uses pairs 32 steps apart, sampled every four steps. Short or uniform clips
+can have no usable pair. A correlation at or below 0.8 leaves speed unknown.
+The atlas shows a dash for missing measurements. Search uses −1 and the
+[paired experiments](experiments/022_behavioral_signals/README.md) reserve
+a separate bin for it. The stopping rules and fitness are unchanged.
 
 #### Scaling a search on one machine
 

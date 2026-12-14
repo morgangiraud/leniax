@@ -35,7 +35,6 @@ def analyze(path: Path, means: dict, deviations: dict) -> None:
         descriptors = [means['mass_density'][-1], means['mass_speed'][-1]]
         grid.add(Elite(elite.solution, float(stats['N']), descriptors, elite.metadata))
 
-    qd.save_heatmap(grid, (0, limit), str(path.with_name('behaviour_archive_heatmap.png')))
     grid.save(path.with_name('behaviour_final.json'))
 
 

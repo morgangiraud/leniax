@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 import pytest
@@ -183,6 +184,9 @@ def test_search_spends_partial_batch_and_replays_saved_winner(tmp_path, monkeypa
     assert batches == [8, 3]
     archive, saved_config = leniax_qd.load_qd_grid_and_config(str(tmp_path / 'final.json'))
     assert saved_config == config
+    leniax_qd.save_search_results(archive, metrics)
+    assert {p.name for p in tmp_path.iterdir()} == {'final.json', 'metrics.json', 'config.yaml'}
+    assert json.loads((tmp_path / 'metrics.json').read_text()) == metrics
     assert metrics['Archive Size'] == {'x': [0, 2], 'y': [0, len(archive.elites)]}
     assert metrics['Archive Coverage']['y'][-1] == 100 * archive.coverage
     best = max(archive.elites.values(), key=lambda e: e.fitness)

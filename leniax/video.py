@@ -118,11 +118,3 @@ def render_gif(video_fullpath):
     ffmpeg_cmd = ffmpeg.filter([split[1], palette], 'paletteuse').output(output_fullpath).overwrite_output()
 
     ffmpeg_cmd.run(quiet=True)
-
-
-def render_qd_search(output_fullpath, framerate=10):
-    """Show each sampled population beside the corresponding archive."""
-    frames = [ffmpeg.input(f'%04d-{name}.png', framerate=framerate, start_number=1)
-              for name in ('samples', 'archive_heatmap')]
-    video = ffmpeg.filter(frames, 'hstack')
-    video.output(output_fullpath, crf=20, preset='slower', movflags='faststart', pix_fmt='yuv420p').overwrite_output().run(quiet=True)

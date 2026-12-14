@@ -15,6 +15,10 @@ CONFIG_PATH = str(Path(__file__).resolve().parents[1] / 'conf')
 
 def run_search(cfg: DictConfig, algorithm: str) -> None:
     config = utils.get_container(cfg, CONFIG_PATH)
+    # Older launchers disable the retired plots and video dumps. These switches
+    # do not control atlas generation and should not enter new archives.
+    config['other'].pop('plot', None)
+    config['other'].pop('render_bests', None)
     algo = config['algo']
     algo['algorithm'] = algorithm
     utils.set_log_level(config)
@@ -34,9 +38,11 @@ def run_search(cfg: DictConfig, algorithm: str) -> None:
             devices=devices, chunk_size=algo.get('chunk_size'), workers=workers,
         )
         metrics = qd.run_qd_search(key, config, optimizer, domain, evaluate, log_freq=algo.get('log_freq', 1))
-        qd.save_search_results(optimizer.archive, domain, metrics)
-        if config['other'].get('render_bests', False):
-            qd.render_best(optimizer.archive, 0.7 * domain[1])
+        qd.save_search_results(optimizer.archive, metrics)
+        if config['other'].get('atlas', True):
+            from leniax.atlas import build_atlas
+
+            build_atlas(Path('final.json'), device=devices[0])
 
 
 @hydra.main(version_base='1.1', config_path=CONFIG_PATH, config_name='config_qd_cmame')

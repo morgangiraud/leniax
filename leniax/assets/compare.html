@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
+<title>Leniax · Compare searches</title>
+<style>{{CSS}}</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Leniax <em>Search results</em></h1>
+  <label class="flex">Preview palette <select id="palette"></select></label>
+</header>
+<section id="runs" aria-label="Search results"></section>
+<template id="entry">
+  <article>
+    <div class="mini source"></div>
+    <div class="bar"><h2></h2><a class="primary open">Explore ↗</a></div>
+    <p class="parameters"></p>
+    <div class="strip"></div>
+    <div class="bar mini"><span>Lower speed</span><span>Higher speed</span></div>
+    <dl></dl>
+    <section class="shared">
+      <h3>Full-length winners on shared grids</h3>
+      <p class="sample"></p>
+      <div class="metrics"></div>
+    </section>
+  </article>
+</template>
+<section class="group">
+  <h2>How to compare</h2>
+  <p>Each search fills its own behavior grid. A full-length winner is the best candidate in one bin that survived the entire run. Similar creatures can occupy several bins.</p>
+  <p>The shared grids use the same 64 × 64 bins for every search. Density spans 0–1, speed spans 0–1 and volume spans 0–10. Values outside those ranges count in the edge bins. More occupied bins indicate a broader range of behaviors on that pair of axes.</p>
+  <p>Speed measures how fast the center of mass moves in radii per unit of time. Volume measures active cells divided by the squared radius. Both use the last 128 valid steps, or the whole run if shorter. Compare runs with matching budgets, horizons and initialization counts.</p>
+</section>
+</main>
+<script type="application/json" id="data">{{DATA}}</script>
+<script>
+"use strict";
+{{JS}}
+</script>
+</body>
+</html>

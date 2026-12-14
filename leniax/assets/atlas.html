@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
+<title>Leniax · Field atlas</title>
+<style>{{CSS}}</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Leniax <em>Field atlas</em></h1>
+<div id="summary"><strong id="run"></strong><br><span id="counts"></span></div>
+</header>
+<aside id="warning" hidden></aside>
+<p id="notice" role="alert">Loading specimen frames…</p>
+<section id="inspect" class="inspect" aria-label="Specimen viewer">
+<div class="stage">
+<div class="caption">
+<span class="over mini" id="fps"></span>
+<div class="zoom"><button id="out" aria-label="Zoom out">−</button><span class="mini" id="scale"></span>
+<button id="in" aria-label="Zoom in">+</button><button id="reset" title="Reset zoom and position">Reset</button></div>
+</div>
+<canvas id="hero" width="608" height="608" role="img" aria-label="Lenia density replay"></canvas>
+<div class="deck"><button id="play">Play</button><input type="range" id="timeline" aria-label="Frame" min="0" value="0"><output id="time" for="timeline"></output></div>
+</div>
+<div id="detail">
+<div class="bar">
+<div><div class="mini" id="lifetime"></div><h2 class="number" id="title" aria-live="polite"></h2></div>
+<button id="star" aria-pressed="false">☆ Shortlist</button>
+</div>
+<dl id="details"></dl>
+<fieldset><legend>Palette</legend><div id="palettes"></div></fieldset>
+<fieldset><legend>Rendering</legend><div class="row" id="styles"><button>Density</button><button>Relief</button><button>Trails</button></div></fieldset>
+<aside id="info"></aside>
+<div class="bar">
+<fieldset style="flex:1"><legend>Camera</legend><div class="row" id="cameras"><button>Follow</button><button>Full field</button></div></fieldset>
+<label><span class="mini" style="display:block;margin-bottom:8px">Playback</span><select id="rate"><option value="12">½ speed</option><option value="6" selected>1× speed</option><option value="3">2× speed</option></select></label>
+</div>
+<div class="tools"><select id="format" aria-label="Export format">
+<option value="png">PNG · 2048 px</option>
+<option value="transparent">Transparent PNG · 2048 px</option>
+<option value="gif">GIF · 384 px</option>
+<option value="webm">WebM video · 1024 px</option>
+</select>
+<button class="primary" id="download">Export</button></div>
+<aside id="exportStatus" role="status" hidden></aside>
+</div>
+</section>
+<section class="group" id="collection">
+<div class="bar">
+<h2>Specimens <span class="mini" id="total"></span></h2>
+<div class="flex">
+<select id="sort" aria-label="Sort clips"><option value="overview">Overview</option><option value="change">Most change</option><option value="mass_speed">Speed ↓</option><option value="mass_volume">Volume ↓</option>
+<option value="mass_density">Density ↓</option><option value="fitness">Lifetime ↓</option><option value="id">Archive ID</option></select>
+<button id="filter" aria-pressed="false" disabled>★ Only</button>
+<button id="save" disabled title="Download selected rules and starting keys as an archive">Export shortlist (0)</button>
+</div>
+</div>
+<div id="tiles"></div>
+<div class="bar pager">
+<a href="#behavior">Behavior map ↓</a>
+<div class="flex"><button id="prev">Previous</button><span id="page" class="mini" aria-live="polite"></span><button id="next">Next</button></div>
+</div>
+</section>
+<section class="group" id="behavior">
+<div class="bar"><h2>Behavior map</h2><span class="mini" id="coverage"></span></div>
+<div class="maplayout">
+<canvas id="map" width="680" height="680" role="img" aria-label="All bins colored by surviving steps. Choose a bin by clicking, or use its archive ID."></canvas>
+<div id="mapinfo">
+<div id="axes"></div>
+<div class="key"></div>
+<div class="bar mini" id="keylabels"><span>0 steps</span><span id="max"></span></div>
+<aside>Empty bins are gray. Dots mark available clips. The orange outline marks the selected bin.</aside>
+<p id="bin" aria-live="polite"></p>
+<div class="flex"><label for="mapId">Archive ID</label><input type="number" id="mapId" min="1" step="1" required><button id="lookup">Locate</button><button id="view">View clip</button></div>
+<aside id="hint"></aside>
+</div>
+</div>
+</section>
+</main>
+<script type="application/json" id="data">{{DATA}}</script>
+<script>
+"use strict";
+{{JS}}
+</script>
+</body>
+</html>

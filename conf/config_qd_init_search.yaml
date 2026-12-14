@@ -3,6 +3,8 @@ defaults:
   - render_params: default
   - kernels_params: default
   - run_params: init_search
+  - other: qd
+  - _self_
 
 genotype:
   
@@ -25,6 +27,3 @@ algo:
     - 0.
     - 1.
   mut_sigma0: 0.01
-
-other:
-  render_bests: True

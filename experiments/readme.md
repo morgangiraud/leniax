@@ -48,14 +48,9 @@ If you want to contrivute to research, please create an experiments as follow:
 - Run the experiment
 - Update the `README` with your findings and make a PR.
 
-In the case of a QD search, you can use some raw tools built to explore its results:
-- Use the script `python examples/dump_best.py` to dump all the best solutions
-- Use the script `python tools/prepare_exp_folder.py` to gather all vizualisation data
-- Launch the webserver to classify `python ui.server.py` (go to http://127.0.0.1:5000/classifier.html)
-- Switch the comments in the script `python tools/prepare_exp_folder.py` and run it again to have your categories folder
-- Use the originals folder to create your collection
-- Call the script `python examples/render_collection.py` to prepare all the data necessary for a collection
-- If needed, update the metadata manually to suit your needs
+After a CMA-ME or MAP-Elites search, open `atlas.html` beside `final.json` to browse the results and export visuals.
+Keep `final.json`, `metrics.json` and `config.yaml` with the experiment to preserve the original search and replay data.
+See the [project README](../README.md) for instructions on exploring existing archives.
 
 ## Research notes
 Following is some raw and random research notes, I've gathered along the way. Organized in no particular order.

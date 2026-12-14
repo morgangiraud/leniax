@@ -49,11 +49,11 @@ The optimizers use NumPy and SciPy from the standard Leniax environment.
 | [CMA-ME](examples/qd_cmame.py) | One group mutates archive winners with Gaussian noise. Three independent CMA-ES distributions adapt to fitness, progress along a random behavior direction and archive improvements. |
 | [MAP-Elites](examples/qd_map_elites.py) | The first population is uniform. Later generations mutate parents sampled uniformly from occupied bins. |
 
-Try either two-generation search with FFmpeg installed.
+Try either two-generation search. Each one builds an interactive gallery automatically, with no FFmpeg installation or browser dependencies.
 
 ```sh
-uv run python examples/qd_cmame.py algo.budget=16 algo.batch_size=8 run_params.nb_init_search=3 run_params.max_run_iter=64 other.render_bests=false
-uv run python examples/qd_map_elites.py algo.budget=16 algo.batch_size=8 run_params.nb_init_search=3 run_params.max_run_iter=64 other.render_bests=false
+uv run python examples/qd_cmame.py algo.budget=16 algo.batch_size=8 run_params.nb_init_search=3 run_params.max_run_iter=64
+uv run python examples/qd_map_elites.py algo.budget=16 algo.batch_size=8 run_params.nb_init_search=3 run_params.max_run_iter=64
 ```
 
 The example filename selects the search. In Python, `leniax.qd.build_optimizer(config)`
@@ -68,27 +68,100 @@ Configurations without a selector default to `map_elites`.
 - `algo.mut_sigma0` controls Gaussian mutation. `algo.sigma0` sets the initial
   step size of each CMA-ES distribution and defaults to 0.15.
 
-Both examples write a portable `final.json` archive, metrics, plots and a video to
-the Hydra output directory. Load results with `leniax.qd.load_qd_grid_and_config(path)`.
+Both examples write a portable `final.json` archive, `metrics.json`, `config.yaml`,
+`atlas.html` and a small `atlas.json` comparison summary to the Hydra output directory.
+Load results with `leniax.qd.load_qd_grid_and_config(path)`.
 Each elite stores its parameters, fitness, descriptors and replay configuration.
 The archive supports replaying individuals. Resuming the optimizer also requires
 the random streams and CMA state, which are not saved. Use the
 [earlier version](https://github.com/morgangiraud/leniax/tree/8c0a19a) for old `final.p` archives.
 
+#### Explore and compare searches
+
+Run the launcher from the repository root with Python 3.12 and uv available. It sets up
+the environment, runs the search and refreshes `outputs/index.html` with all available
+galleries. Pick a command for your machine.
+
+```sh
+bash scripts/search.sh cpu cmame base
+CUDA_VISIBLE_DEVICES=0,1,2,3 bash scripts/search.sh gpu cmame base algo.batch_size=256 ++algo.chunk_size=64
+```
+
+You can substitute `map_elites` or `both` for `cmame` and choose `base`, `with_T`,
+`behaviours`, `3c6k`, `v2` or `all` as a preset. Select idle GPUs before running the
+GPU command. The launcher uses GPU 0 by default.
+
+Open `outputs/index.html` in a browser. To refresh the comparison and serve
+the local results, run the command below. On a remote machine, forward
+port 8000 through your IDE or SSH. Visit
+[localhost:8000](http://127.0.0.1:8000/). You can also copy any individual
+`atlas.html` to a laptop and open it offline.
+
+```sh
+make explore
+```
+
+The index compares full-length winners on identical density × speed and
+density × volume grids. Each uses 64 × 64 bins. The original search coverage
+depends on the selected axes and bounds. A filled bin can contain a visually
+similar creature to its neighbors. The preview strip shows examples ordered by speed.
+
+- **Browse** the overview, sort by speed, volume, density, lifetime or visible
+  change, or pick a bin on the behavior map. Visible change is the mean
+  absolute pixel difference across consecutive samples.
+- **Inspect** with Mono, Density and Full field to see the 8-bit values in
+  world coordinates. Multi-channel displays take the maximum across channels.
+  Statistics always use the original floating-point simulation.
+- **Compose** with Follow, Relief or Trails. Drag to reframe, zoom with + and −,
+  and scrub to select a frame. Export a 2048 px PNG with a solid or transparent
+  background, a 384 px GIF, or a 1024 px WebM in a browser with WebCodecs.
+  Video and GIF use the sampled sequence and playback speed. Export resolution
+  changes display size, leaving simulation resolution unchanged.
+- **Shortlist** favorites and export them before reloading the page. This saves
+  a new JSON archive with the original rules and replay keys. Pass it to
+  `python -m leniax.atlas` to generate a separate gallery.
+
+#### Build galleries for existing archives
+
+Use the same backend as the original search. The first command processes
+every `final.json` below a directory and builds its index. The second only
+refreshes the index, using existing summaries without initializing a device.
+
+```sh
+CUDA_VISIBLE_DEVICES=0 .venv-gpu/bin/python -m leniax.atlas outputs --device gpu
+uv run python -m leniax.atlas outputs --index-only
+```
+
+For CPU results use `uv run python -m leniax.atlas outputs --device cpu`.
+Pass a single archive to target specific one-based IDs, including shorter
+survivors from the map. For example, set `ARCHIVE` to a saved `final.json` path.
+
+```sh
+uv run python -m leniax.atlas "$ARCHIVE" --ids 1 3 --frames 256 --stride 1 --out picks.html
+```
+
+The atlas replays the first winning start for every full-length bin. If none
+survive, it takes up to 24 of the longest positive lifetimes. It retains
+64 frames spaced two simulation steps apart, ending at the last valid state.
+A lifetime mismatch skips the clip and is reported. Use `--min-steps` to
+include shorter runs, `--limit` for a smaller preview, and `--batch-size` to
+control replay memory. The adjacent `.atlas-cache` contains regenerable
+grayscale data. `--refresh` bypasses it. Recoloring and exporting run entirely
+in the browser. Set `other.atlas=false` on a search to save only its numerical results.
+
 #### Scaling a search on one machine
 
 Both examples use the first device on JAX's default backend. On CPU they
 run independent starts on up to 32 available logical CPUs. On GPU they
-screen batches and replay survivors. These commands save the archive,
-configuration and metrics without generating plots or videos.
+screen batches and replay survivors. These commands skip gallery generation for benchmarking.
 
 ```sh
 # CPU
-uv run python examples/qd_cmame.py ++algo.device=cpu ++algo.workers=16 ++algo.log_freq=16 ++other.plot=false other.render_bests=false
+uv run python examples/qd_cmame.py ++algo.device=cpu ++algo.workers=16 ++algo.log_freq=16 other.atlas=false
 
 # In a GPU-enabled environment, select one GPU or all local GPUs
-python examples/qd_cmame.py ++algo.device=gpu ++algo.devices=1 ++other.plot=false other.render_bests=false
-python examples/qd_cmame.py ++algo.device=gpu ++algo.devices=all ++other.plot=false other.render_bests=false
+python examples/qd_cmame.py ++algo.device=gpu ++algo.devices=1 other.atlas=false
+python examples/qd_cmame.py ++algo.device=gpu ++algo.devices=all other.atlas=false
 ```
 
 Use `++algo.chunk_size=4` to prepare at most four candidates at once on

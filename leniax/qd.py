@@ -1,11 +1,8 @@
 import os
-import psutil
 import time
 import json
 import math
 from concurrent.futures import ThreadPoolExecutor
-import matplotlib.pyplot as plt
-from matplotlib.collections import LineCollection
 from multiprocessing import get_context
 import logging
 from absl import logging as absl_logging
@@ -18,7 +15,6 @@ from .cma_me import CmaMe
 from .map_elites import GridArchive, GridSearch, MapElites
 from . import core as leniax_core
 from . import utils as leniax_utils
-from . import loader as leniax_loader
 from . import runner as leniax_runner
 from . import helpers as leniax_helpers
 from . import kernels as leniax_kernels
@@ -465,7 +461,7 @@ def run_qd_search(
         for name, value in values.items():
             metrics[name]['x'].append(iteration)
             metrics[name]['y'].append(value)
-        save_all(iteration, archive, fitness_domain, fitness, features, frame=math.ceil(iteration / log_freq))
+        archive.save('final.json')
         logging.info("Generation %d, %d/%d candidates, %.2f%% coverage, best %.4f, %.2fs",
                      iteration, start + len(genes), budget, 100 * archive.coverage, scores.max(), time.perf_counter() - t0)
 
@@ -478,174 +474,11 @@ def load_qd_grid_and_config(grid_fullpath: str) -> Tuple[GridArchive, Dict]:
     return archive, archive.qd_config
 
 
-def render_best(grid: GridArchive, fitness_threshold: float):
-    """Replay saved winning starts with fitness at or above the threshold."""
-    key = leniax_utils.seed_everything(grid.qd_config['run_params']['seed'])
-    bests = []
-    for elite in grid.elites.values():
-        if elite.fitness >= fitness_threshold:
-            key, subkey = jax.random.split(key)
-            bests.append(LeniaIndividual(elite.metadata, subkey, elite.solution))
-    if bests and jax.default_backend() != 'cpu':
-        # Spawned processes would each initialize a fresh accelerator runtime
-        # and compete for the same GPU memory. Reuse the selected device.
-        for item in enumerate(bests):
-            render_found_lenia(item)
-    elif bests:
-        workers = max(1, (psutil.cpu_count(logical=False) or 1) - 1)
-        with get_context('spawn').Pool(processes=min(workers, len(bests))) as pool:
-            pool.map(render_found_lenia, enumerate(bests))
-
-
-def render_found_lenia(enum_lenia: Tuple[int, LeniaIndividual]):
-    """Render one Lenia
-
-    Args:
-        enum_lenia: A 2-tuple representing and index and a Lenia individual.
-    """
-    # This function is usually called in forked processes, before launching any JAX code
-    # We silent it
-    # Disable JAX logging https://abseil.io/docs/python/guides/logging
-    absl_logging.set_verbosity(absl_logging.ERROR)
-
-    id_lenia, lenia = enum_lenia
-    padded_id = str(id_lenia).zfill(4)
-    config = lenia.get_config()
-
-    if 'init_rng_key' in config['algo']:
-        rng_key, init_noises = replay_initial_states(config)
-
-        for idx in config['algo']['best_init_idxs']:
-            save_dir = os.path.join(os.getcwd(), f"c-{padded_id}", str(idx).zfill(2))
-            if os.path.isdir(save_dir):
-                logging.info(f"Folder for id: {padded_id}, alreaady exist. Passing")
-                # If the lenia folder already exists at that path, we consider the work alreayd done
-                continue
-            leniax_utils.check_dir(save_dir)
-            config['run_params']['init_cells'] = init_noises[idx]
-
-            start_time = time.time()
-            rng_key, subkey = jax.random.split(rng_key)
-            all_cells, _, _, stats_dict = leniax_helpers.init_and_run(
-                subkey, config, use_init_cells=True, with_jit=True, fft=config['algo'].get('fft', True), stat_trunc=True
-            )
-            if not len(all_cells):
-                logging.info('No valid frames for this initial state.')
-                continue
-            all_cells = all_cells[:, 0]
-            total_time = time.time() - start_time
-
-            nb_iter_done = len(all_cells)
-            logging.info(
-                f"[{padded_id}] - {nb_iter_done} frames made in {total_time} seconds: {nb_iter_done / total_time} fps"
-            )
-            config['run_params']['init_cells'] = leniax_loader.compress_array(all_cells[0])
-            config['run_params']['cells'] = leniax_loader.compress_array(leniax_utils.center_and_crop(all_cells[-1]))
-            leniax_utils.save_config(save_dir, config)
-
-            leniax_helpers.dump_assets(save_dir, config, all_cells, stats_dict)
-    else:
-        raise NotImplementedError('You should use v1 version of the library to render QD results of that version')
-
-
-###
-# QD Viz
-###
-
-
-def save_ccdf(archive: GridArchive, fullpath: str):
-    """Plot how many occupied bins reach each fitness threshold."""
-    scores = np.sort([e.fitness for e in archive.elites.values()])
-    fig, ax = plt.subplots(figsize=(8, 6))
-    ax.step(scores, np.arange(len(scores), 0, -1), where='pre')
-    ax.set(xlabel='Fitness', ylabel='Bins at or above threshold', title='Archive fitness')
-    fig.savefig(fullpath)
-    plt.close(fig)
-
-
-def save_metrics(metrics: QDMetrics, save_dir: str, *, plot: bool = True):
-    """Save one plot per metric and the numerical history."""
-    with open(os.path.join(save_dir, 'metrics.json'), 'w') as file:
-        json.dump(metrics, file, indent=2)
-    if not plot:
-        return
-    for name, values in metrics.items():
-        fig, ax = plt.subplots()
-        ax.plot(values["x"], values["y"])
-        ax.set(title=name, xlabel="Generation")
-        fig.savefig(os.path.join(save_dir, f"{name}.png"))
-        plt.close(fig)
-
-
-def save_heatmap(archive: GridArchive, fitness_domain: Tuple, fullpath: str):
-    """Plot the best fitness in each 2D bin. Empty bins remain blank."""
-    values = np.full(archive.shape, np.nan)
-    for index, elite in archive.elites.items():
-        values[index] = elite.fitness
-    x, y = zip(archive.lower_bounds, archive.upper_bounds)
-    fig, ax = plt.subplots(figsize=(8, 6))
-    image = ax.imshow(values.T, origin='lower', extent=(*x, *y), aspect='auto', interpolation='nearest',
-                      vmin=fitness_domain[0], vmax=fitness_domain[1], cmap='magma')
-    fig.colorbar(image, ax=ax, label='Fitness')
-    ax.set(title='CMA-ME' if archive.algorithm == 'cma_me' else 'MAP-Elites', xlabel='Behavior 1', ylabel='Behavior 2')
-    fig.tight_layout()
-    fig.savefig(fullpath)
-    plt.close(fig)
-
-
-def save_parallel_axes_plot(archive: GridArchive, fitness_domain: Tuple, fullpath: str):
-    """Plot normalized elite descriptors on parallel axes."""
-    fig, ax = plt.subplots(figsize=(8, 6))
-    elites = sorted(archive.elites.values(), key=lambda e: e.fitness)
-    low, high = archive.lower_bounds, archive.upper_bounds
-    normalized = (np.asarray([e.features for e in elites]) - low) / (high - low)
-    x = np.arange(len(low))
-    segments = np.stack([np.broadcast_to(x, normalized.shape), normalized], axis=-1)
-    lines = LineCollection(segments, cmap="magma", alpha=0.8)
-    lines.set_array(np.asarray([e.fitness for e in elites]))
-    lines.set_clim(*fitness_domain)
-    ax.add_collection(lines)
-    ax.set_xticks(x, [f"behavior_{i} [{lo:g}, {hi:g}]" for i, (lo, hi) in enumerate(zip(low, high))])
-    ax.set(xlim=(0, max(1, len(x) - 1)), ylim=(0, 1), ylabel="Fraction of behavior range")
-    fig.colorbar(lines, ax=ax, orientation="horizontal", label="Fitness")
-    fig.tight_layout()
-    fig.savefig(fullpath)
-    plt.close(fig)
-
-
-def save_all(iteration: int, archive: GridArchive, fitness_domain: Tuple, fitness: List, features: List, *, frame: int | None = None):
-    """Keep a single latest archive and plot each sampled population beside its grid."""
-    archive.save('final.json')
-    if len(archive.shape) != 2 or not archive.qd_config.get('other', {}).get('plot', True):
-        return
-    # FFmpeg expects contiguous filenames even when checkpoints are sparse.
-    prefix = f'{frame or iteration:04d}'
-    save_heatmap(archive, fitness_domain, f'{prefix}-archive_heatmap.png')
-    x, y = zip(archive.lower_bounds, archive.upper_bounds)
-    fig, ax = plt.subplots(figsize=(8, 6))
-    fx, fy = np.asarray(features).T
-    points = ax.scatter(fx, fy, c=fitness, cmap='magma', vmin=fitness_domain[0], vmax=fitness_domain[1])
-    fig.colorbar(points, ax=ax, label='Fitness')
-    ax.set(xlim=x, ylim=y, title=f'Generation {iteration}', xlabel='Behavior 1', ylabel='Behavior 2')
-    fig.tight_layout()
-    fig.savefig(f'{prefix}-samples.png')
-    plt.close(fig)
-
-
-def save_search_results(archive: GridArchive, fitness_domain: Tuple, metrics: QDMetrics):
-    """Finish a search in the current Hydra output directory."""
-    from .video import render_qd_search
-
+def save_search_results(archive: GridArchive, metrics: QDMetrics) -> None:
+    """Write the configuration and numerical history alongside the final checkpoint."""
     leniax_utils.save_config(os.getcwd(), archive.qd_config)
-    plot = archive.qd_config.get('other', {}).get('plot', True)
-    save_metrics(metrics, os.getcwd(), plot=plot)
-    if not plot:
-        return
-    save_ccdf(archive, 'archive_ccdf.png')
-    save_parallel_axes_plot(archive, fitness_domain, 'archive_parallel_plot.png')
-    if len(archive.shape) == 2:
-        save_heatmap(archive, fitness_domain, 'archive_heatmap.png')
-        render_qd_search('qd_search.mp4')
+    with open('metrics.json', 'w', encoding='utf-8') as file:
+        json.dump(metrics, file, indent=2, allow_nan=False)
 
 
 ###

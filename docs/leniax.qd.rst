@@ -18,11 +18,6 @@ leniax.qd package
 
 .. autofunction:: run_qd_search
 .. autofunction:: load_qd_grid_and_config
-.. autofunction:: render_best
-.. autofunction:: render_found_lenia
-.. autofunction:: save_ccdf
-.. autofunction:: save_metrics
-.. autofunction:: save_heatmap
-.. autofunction:: save_parallel_axes_plot
+.. autofunction:: replay_initial_states
 .. autofunction:: save_search_results
-.. autofunction:: save_all
+.. autofunction:: leniax.atlas.build_atlas

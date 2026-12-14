@@ -113,7 +113,7 @@ population size, full complex FFT and 4,096-candidate budget.
 for count in 1 4; do
     python examples/qd_cmame.py ++algo.device=gpu ++algo.devices=$count \
         algo.batch_size=256 ++algo.chunk_size=64 ++algo.log_freq=4 \
-        ++other.plot=false other.render_bests=false
+        other.atlas=false
 done
 ```
 

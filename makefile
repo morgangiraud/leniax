@@ -1,8 +1,14 @@
-.PHONY: all install docs lint typecheck test test-examples ci yapf zip
+.PHONY: all install docs explore lint typecheck test test-examples ci yapf zip
 all: test
 
 install:
 	uv sync --locked
+
+PORT ?= 8000
+ATLAS_PYTHON ?= $(firstword $(wildcard .venv/bin/python .venv-gpu/bin/python) python3)
+explore:
+	$(ATLAS_PYTHON) -m leniax.atlas outputs --index-only
+	python3 -m http.server $(PORT) --bind 127.0.0.1 --directory outputs
 
 docs:
 	$(MAKE) -C docs clean

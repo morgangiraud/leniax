@@ -20,7 +20,7 @@ def run(cfg: DictConfig) -> None:
     optimizer = qd.build_optimizer(config)
     evaluate = partial(qd.eval_debug, fitness_coef=-1.)
     metrics = qd.run_qd_search(key, config, optimizer, domain, evaluate, n_workers=0)
-    qd.save_search_results(optimizer.archive, domain, metrics)
+    qd.save_search_results(optimizer.archive, metrics)
 
 
 if __name__ == '__main__':

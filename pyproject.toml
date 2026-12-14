@@ -19,7 +19,6 @@ dependencies = [
     "numpy>=1.26,<2",
     "omegaconf>=2.3",
     "pillow>=10",
-    "psutil>=5",
     "pyyaml>=6",
     "scipy>=1.12",
 ]
@@ -39,9 +38,12 @@ dev = [
 [tool.setuptools]
 packages = ["leniax"]
 
+[tool.setuptools.package-data]
+leniax = ["assets/*.html", "assets/*.css", "assets/*.js"]
+
 [tool.uv]
 # Local non-editable installs must rebuild the wheel when a module changes.
-cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "leniax/*.py" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "leniax/*.py" }, { file = "leniax/assets/*" }]
 
 [tool.ruff]
 line-length = 160

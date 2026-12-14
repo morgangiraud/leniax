@@ -43,7 +43,7 @@ kernels_params:
   - 4
   kf_slug: poly_quad
 other:
-  render_bests: false
+  atlas: true
   log_level: 30
 phenotype:
 - behaviours.mass_density

@@ -2,6 +2,8 @@ defaults:
   - world_params: default
   - render_params: default
   - run_params: default
+  - other: qd
+  - _self_
 
 world_params:
   get_state_fn_slug: 'v1'
@@ -60,6 +62,3 @@ algo:
   # Initial CMA step size and Gaussian mutation scale
   sigma0: 0.15
   mut_sigma0: 0.01
-
-other:
-  render_bests: True

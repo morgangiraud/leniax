@@ -32,6 +32,8 @@ experiments/*/*
 !experiments/**/*.png
 !experiments/**/*.yaml
 !experiments/**/*.csv
+!experiments/023_organism_discovery/reference/
+!experiments/023_organism_discovery/reference/*.npz
 
 # OSX
 .DS_Store

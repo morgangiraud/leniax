@@ -1,0 +1,5 @@
+measure,count,total,lower95,upper95,criterion,passed
+recovered_all_placements,32,32,0.8928,1.0,>=0.95,1
+apparent_split,1,32,0.0055,0.1574,<=0.05,1
+distant_merge,0,32,0.0,0.1072,<=0.05,1
+contact_agreement,17,17,0.8157,1.0,>=0.95,1

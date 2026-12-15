@@ -1,6 +1,49 @@
 # Organism discovery across world sizes
 
-Can we recover more independently viable patterns by changing where and how we seed the same number of sites? We first check whether the extractor recovers known patterns. We then hold it fixed and vary the initial conditions.
+**For the next search, start with 32 × 128² and full-field Perlin noise spaced at 2R.** This recovered the most successful rules and the most behavior cells on fresh rules. For studying different organisms that emerge together, use one 1024 × 512 field at 2R.
+
+All 40 settings ran on three seeds each, totaling 61,440 rule evaluations and 660,480 source worlds. The table shows the coverage leader for each layout and the small-world pilot control. Entries are per-seed means across 512 rules, of which 256 are fresh. A shared cell measures behavior on a fixed evaluation grid. Several organisms can occupy the same cell.
+
+| Layout | Initializer | Shared cells | Fresh cells | Successful rules | Successful fresh rules | Movers | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 × 128² | Pilot | 18.3 | 6.7 | 100.0 | 15.0 | 199.7 | 35.5 |
+| 32 × 128² | Full 2R | 23.7 | **9.7** | **137.0** | **26.3** | 184.3 | 31.8 |
+| 8 × 256² | Full 2R | 23.3 | 8.0 | 131.7 | 23.3 | 155.0 | 36.4 |
+| 2 × 512² | Patches 2R | **24.3** | 7.3 | 106.7 | 22.3 | 39.7 | 43.4 |
+| 1 × 1024 × 512 | Patches 2R | **24.3** | 7.7 | 115.0 | 23.7 | 41.3 | 44.5 |
+
+The two large patch layouts tied on coverage. Full 2R at 128² was within 2.8% of their mean and yielded over four times as many coherent movers. Against its own pilot control it gained 3, 9 and 4 shared cells across the three paired seeds, with fewer movers on average. The recipe changes both texture and normalization, so the gain cannot be attributed to spacing alone.
+
+![All 40 configurations with their per-seed counts](summary.png)
+
+This is an equal-area screen. The runs used JAX 0.6.2 on two NVIDIA B200s with one trial per GPU at a time. Elapsed time includes the observation audit, compilation when needed, transfers, CPU work and saving. The two processes shared the host. The timing excludes subsequent analysis. With only three seeds and selection among 40 settings, the small differences near the top need confirmation. The next comparison should keep these five settings, use new rules and gains, and compare at equal elapsed time before changing any production default.
+
+## What changes with world size?
+
+Holding the continuous field at 2R spacing gives the clearest view of the tradeoff. The same total source area produced more simultaneous discoveries in the larger layouts. Independent smaller starts reached more distinct rules. The layout also changes how many gain levels a rule sees in one trial.
+
+| Layout | Shared cells by seed | Successful rules | Successful fresh rules | Worlds with different cells at one step | Of those, nonadjacent cells |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 32 × 128² | 24, 24, 23 | 137.0 | 26.3 | 4.0 | 0.7 |
+| 8 × 256² | 28, 20, 22 | 131.7 | 23.3 | 6.0 | 1.3 |
+| 2 × 512² | 26, 25, 19 | 94.7 | 14.7 | 9.3 | 2.3 |
+| 1 × 1024 × 512 | 22, 23, 15 | 70.0 | 9.7 | 12.0 | 4.0 |
+
+The last four columns are means per 512-rule trial. Each trial contains 16,384, 4,096, 1,024 or 512 source worlds respectively. A multi-cell world qualifies only when two isolated representatives from **the same source frame** reach different evaluation cells at step 4,096. The last column also excludes adjacent cells to reduce sensitivity to bin boundaries.
+
+![Two simultaneous regions and their distinct isolated trajectories](pair.png)
+
+In the [saved 256² pilot example](reference/pair.npz), seed 501, rule 36 and zero-based start 1, both regions were present at step 48. The source view is rolled vertically so A is visible across its original seam. In the source, the tracker recorded a merger involving B at step 64 and another involving A at 80. Isolating the two regions at step 48 recovered a zero-shift pattern and a mover traveling about 0.30 kernel radii per simulation time unit. Both retained their respective cells at both checkpoints on CPU and GPU. This illustrates independent survival after extraction. It does not establish long-term coexistence in the original world.
+
+## What the audit caught
+
+- Across 668,806 standard proposals, 28,352 reached both isolated checkpoints and qualified as individuals. Another 3,432 localized replays remained unresolved groups or contained multiple terminal regions. The individual count includes copies. Of these individuals, 174 needed a crop larger than 128². None came from a representative with peak intensity at or below 0.1.
+- Across the 120 trials, 1,760 worlds produced multiple shared cells at some point. Only 483 had representatives in different cells at exactly the same source step. Requiring nonadjacent bins left 116. Representatives are chosen independently, so these stricter counts are lower bounds on simultaneous discoveries.
+- On the same 52 audited rules per trial, step 256 alone recovered 3.23 shared cells on average, four snapshots recovered 5.65, standard tracking recovered 5.97 and dense tracking recovered 6.17. Dense observation added 208 rule–cell visits and missed 113 that standard tracking recovered. Retain the 16-step schedule for the next comparison and keep four snapshots as a cheaper candidate to time.
+- The early and late cells differed for 4,154 individuals (14.7%). Summed across trials, the full collection represented 2,150 trial–cell visits. Selecting the first winner per 16 × 16 archive bin retained 1,475 (68.6%). Keep the full collection for analysis.
+- In the [zero-shift audit](stationary.csv), all 220 sampled crops survived both checkpoints again. For 19, every site was exactly unchanged during the last 128 updates. The old monotonicity heuristic would have ended 90 replays before step 1,024, including those 19. A measured speed of zero alone is weak evidence for an equilibrium.
+
+The same-frame count and stationarity audit were added during the screen. Snapshot merger exclusions were corrected from the saved event logs. Recomputing the tables preserved every standard discovery count and archive entry.
 
 ## A. Calibrate extraction
 
@@ -61,6 +104,23 @@ wait
 ```
 
 Omit both shard flags for a single process. Repeat `--trial` to select specific IDs. Completed trial directories are published atomically and skipped on resume. Use a fresh output directory when changing the code or the rule panel. A partial rule panel or missing seed excludes a setting from ranking.
+
+### Reading the comparison
+
+The [per-seed table](runs.csv) contains one record per completed trial. The [summary](summary.csv) ranks settings by mean distinct shared cells per seed. You can regenerate the report from that table without running the simulations. The optional second command uses the full trial folders to check for static equilibria.
+
+```sh
+.venv/bin/python -m tools.report_organisms experiments/023_organism_discovery/runs.csv --out outputs/organism-report
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=7 .venv-gpu/bin/python -m tools.audit_stationary \
+  outputs/organism-discovery --out outputs/organism-report/stationary.csv
+```
+
+- `cells` counts distinct shared cells among all confirmed individuals. `rule_cells` credits a cell once per rule. `archived_cells` and `fresh_cells` refer to the two source cohorts, which can overlap in behavior.
+- `archive_bins` counts occupied passive grid bins. `archive_cells` measures shared cells still represented after first-winner ties. `archive_bins_64` reprojects the same signals onto a 64 × 64 grid.
+- `changed` counts individuals whose cell differs between 1,024 and 4,096 steps. `same_cell_coverage` counts cells supported by at least one consistent pair of measurements. Neither count identifies descendants with certainty.
+- `stationary` means a confident zero shift over the lag window. A pattern can still change shape. The additional audit uniformly samples one such 128² crop per eligible rule, replays it, measures the largest absolute change at any site in the last 128 updates and independently applies the original stopping checks to the first 1,024 steps.
+- `multi_cell_worlds` allows representatives from different times. `same_step_worlds` requires representatives from the same source frame, and `nonadjacent_worlds` also requires a difference of at least two bins along some shared axis. Each counts a source world at most once. The last two counts miss coexisting tracks whose chosen frames differ.
+- `audit_pairs` and `dense_pairs` count rule–cell visits in the audited subset. `extra_pairs` occur only under dense observation and `missed_pairs` only under standard observation.
 
 ### Inspect a trial
 

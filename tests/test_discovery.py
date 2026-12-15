@@ -159,3 +159,15 @@ def test_stationarity_audit_separates_monotone_mass_from_unchanging_state():
     np.testing.assert_array_equal(kept, [128, 128])
     np.testing.assert_array_equal(monotone, kept)
     np.testing.assert_array_equal(delta, [0, 1])
+
+
+def test_same_frame_example_is_exact_and_distinct_at_both_checkpoints():
+    from leniax.organisms import find_regions
+
+    with np.load(screen.PANEL / 'reference/pair.npz') as data:
+        regions = find_regions(data['world'], discovery.RADIUS)
+        crops = [r.isolate() for r in regions if r.crop_size() == 128]
+        for state in data['states']:
+            assert sum(np.array_equal(state, crop) for crop in crops) == 1
+        for clips in (data['early'], data['late']):
+            assert [screen.measure(c, False)['early_cell'] for c in clips] == ['2-1-0-7', '3-2-7-7']

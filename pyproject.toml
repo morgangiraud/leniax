@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leniax"
-version = "0.2.1"
+version = "0.4.0"
 description = "Differentiable Lenia simulation and search with JAX"
 readme = "README.md"
 authors = [{ name = "Morgan Giraud" }]
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "absl-py>=2",
     "ffmpeg-python>=0.2",

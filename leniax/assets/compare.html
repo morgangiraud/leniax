@@ -20,20 +20,16 @@
     <div class="bar"><h2></h2><a class="primary open">Explore ↗</a></div>
     <p class="parameters"></p>
     <div class="strip"></div>
-    <div class="bar mini"><span>Lower speed</span><span>Higher speed</span></div>
+    <p class="empty" hidden>No clips in this gallery.</p>
     <dl></dl>
-    <section class="shared">
-      <h3>Full-length winners on shared grids</h3>
-      <p class="sample"></p>
-      <div class="metrics"></div>
-    </section>
+    <p class="sample"></p>
   </article>
 </template>
 <section class="group">
   <h2>How to compare</h2>
-  <p>Each search fills its own behavior grid. A full-length winner is the best candidate in one bin that survived the entire run. Similar creatures can occupy several bins.</p>
-  <p>The shared grids use the same 64 × 64 bins for every search. Density spans 0–1, speed spans 0–1 and volume spans 0–10. Values outside those ranges count in the edge bins. More occupied bins indicate a broader range of behaviors on that pair of axes.</p>
-  <p>Speed measures how fast the center of mass moves in radii per unit of time. Volume measures active cells divided by the squared radius. Both use the last 128 valid steps, or the whole run if shorter. Compare runs with matching budgets, horizons and initialization counts.</p>
+  <p>All counts cover the entire run, even if only a sample of clips is shown. A successful rule produced at least one individual that stayed localized in isolation at steps 1,024 and 4,096. Groups stay outside the archive. One rule can fill several bins.</p>
+  <p>Coverage counts occupied compactness × deformation bins. Winner cells count the distinct behaviors of archive winners on a separate grid of area, contour roughness, change and the largest component's share. The shared cell count below each card uses that same grid across all individuals. Neither grid identifies distinct species.</p>
+  <p>Movers have a positive coherent speed. Multipart individuals show more than one bright component. Compare runs at matched budgets and seeds.</p>
 </section>
 </main>
 <script type="application/json" id="data">{{DATA}}</script>

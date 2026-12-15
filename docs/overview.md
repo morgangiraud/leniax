@@ -16,7 +16,7 @@ It allows for fast scientific computing and machine learning with the normal Num
 Leniax comes with everything you need to simulate, evolve and differentiate Cellular Automatata. 
 It includes:
 
-* **Evolution API** (`leniax.qd`): You can thousands of simulations in parallel and compute statistics to apply heuristics.
+* **Evolution API** (`leniax.qd`): Evolve growth rules with MAP-Elites or CMA-ME and archive independently validated organisms.
 
 * **Differentiability**: Thanks to JAX, all the core components are differentiable making it easy to compute the gradients of any part of your CA.
 

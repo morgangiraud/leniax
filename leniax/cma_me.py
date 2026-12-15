@@ -1,11 +1,11 @@
-"""CMA-ME with the original Leniax emitters, using NumPy and SciPy BLAS."""
+"""CMA-ME with rule-level feedback from independently viable organisms."""
 
 import math
 
 import numpy as np
 from scipy.linalg.blas import dgemm, dgemv
 
-from .map_elites import GridSearch
+from .map_elites import Elite, Feedback, GridSearch
 
 
 def _rates(dim: int, parents: int):
@@ -158,34 +158,40 @@ class CmaMe(GridSearch):
                 batch[block] = self.strategies[name].sample(count, self.low, self.high)
         return batch
 
-    def _update(self, genes, scores, descriptors, metadata):
+    def _update(self, genes: np.ndarray, scores: list[float | None], accepted: list[list[Elite]], feedback: list[Feedback]) -> None:
+        """Rank each sampled rule once, even when it fills several bins."""
         for name, block in self._blocks(len(genes)):
-            # Each emitter sees the archive left by the previous emitter, including
-            # any replacements in the same generation.
-            outcomes = self._insert(genes[block], scores[block], descriptors[block], metadata[block])
             if name == 'gaussian':
                 continue
 
-            accepted = sum(status > 0 for status, _ in outcomes)
-            indices = range(len(outcomes))
-            if name == 'fitness':
-                values = scores[block]
-                order = sorted(indices, key=values.__getitem__, reverse=True)
-                accepted = max(1, len(order) // 2)
-            elif name == 'direction':
-                values = [np.dot(row, self.direction) for row in descriptors[block]]
-                order = sorted(indices, key=lambda i: (outcomes[i][0] > 0, values[i]), reverse=True)
-            else:
-                # Prefer new bins, then improvements. Break exact ties by later index.
-                values = [gain for _, gain in outcomes]
-                order = sorted(indices, key=lambda i: (outcomes[i], i), reverse=True)
+            ranks: dict[int, tuple[float, ...]] = {}
+            for i in range(block.start, block.stop):
+                score = scores[i]
+                if score is None:
+                    continue
+                if name == 'fitness':
+                    # The best viable organism can inform the search even if its
+                    # bin already holds a stronger occupant.
+                    ranks[i] = (score,)
+                elif accepted[i]:
+                    if name == 'direction':
+                        ranks[i] = (max(float(np.dot(e.features, self.direction)) for e in accepted[i]),)
+                    else:
+                        result = feedback[i]
+                        ranks[i] = (result.new_bins, result.improved_bins, result.gain)
 
             strategy = self.strategies[name]
-            flat = len(order) > 1 and abs(values[order[0]] - values[order[-1]]) < 1e-12
-            if accepted and not flat:
-                strategy.adapt(genes[block][order[:accepted]])
+            count = block.stop - block.start
+            order = sorted(ranks, key=ranks.__getitem__, reverse=True)
+            # A single viable rule among many failures provides a useful direction.
+            # Restart only on a fully flat block, no eligible parents or convergence.
+            flat = count > 1 and len(order) == count and ranks[order[0]] == ranks[order[-1]]
+            if order and not flat:
+                if name == 'fitness':
+                    order = order[:max(1, count // 2)]
+                strategy.adapt(genes[order])
                 if not strategy.converged():
                     continue
-            strategy.reset(self._parents(1)[0])
+            strategy.reset(self._parents(1)[0] if self.archive.elites else self.center)
             if name == 'direction':
                 self.direction = self._new_direction()

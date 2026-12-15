@@ -1,5 +1,7 @@
 # Choosing archive axes for Leniax
 
+This historical experiment used the [pre-integration checkout](https://github.com/morgangiraud/leniax/tree/7485d8cab0176021221ec79d71cd342cf5f15038). Use that revision to reproduce the commands below.
+
 **Density × volume gave the most consistent neighborhoods in the two original archives.** A change in the balance of two stationary masses can look like locomotion. The [follow-up searches](../022_behavioral_signals/README.md) tested motion directly and led to compactness × deformation as the default for open-ended discovery.
 
 ![Three projections of the same winners and five example patterns from the two searches](axes.png)
@@ -8,7 +10,7 @@ Each point represents a distinct winning start. Color indicates the number of co
 
 ## What the two runs tell us
 
-Both runs used single-channel, single-kernel CMA-ME, the same two growth parameters, seed 1, 262,144 candidates, batches of 256, 32 Perlin starts per candidate, 128 × 128 worlds, R = 13, T = 10 and a 64 × 64 grid. Fitness is the longest valid lifetime. The [evaluator](../../leniax/qd.py) takes the first tied winner and averages its last 128 valid pre-update frames.
+Both runs used single-channel, single-kernel CMA-ME, the same two growth parameters, seed 1, 262,144 candidates, batches of 256, 32 Perlin starts per candidate, 128 × 128 worlds, R = 13, T = 10 and a 64 × 64 grid. Fitness is the longest valid lifetime. The [evaluator](https://github.com/morgangiraud/leniax/blob/7485d8cab0176021221ec79d71cd342cf5f15038/leniax/qd.py) takes the first tied winner and averages its last 128 valid pre-update frames.
 
 | Search under `outputs/` | Occupied cells | Reached 1,024 | Median speed of survivors | Density vs speed ρ | Density vs volume ρ |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -23,7 +25,7 @@ The two archives contain 1,086 full-length entries. Removing 24 overlaps by deco
 
 ## Comparing the axes on the same trajectories
 
-All rows use 64 × 64 cells. D is density in [0, 1], D′ narrows it to [0.25, 1]. Speed uses [0, 1], volume [0, 10] and compactness [0, 1.05]. The [archive](../../leniax/map_elites.py) clips outliers into edge cells. For the pooled sample 19 volumes exceed 10 and seven speeds exceed 1.
+All rows use 64 × 64 cells. D is density in [0, 1], D′ narrows it to [0.25, 1]. Speed uses [0, 1], volume [0, 10] and compactness [0, 1.05]. The [archive](https://github.com/morgangiraud/leniax/blob/7485d8cab0176021221ec79d71cd342cf5f15038/leniax/map_elites.py) clips outliers into edge cells. For the pooled sample 19 volumes exceed 10 and seven speeds exceed 1.
 
 | Axes | V bins | S bins | Pooled bins | Neighbor gap ↓ | Fresh bins | Same bin across starts |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -46,7 +48,7 @@ All rows use 64 × 64 cells. D is density in [0, 1], D′ narrows it to [0.25, 1
 
 I replayed every archived winning start on CPU. Of 657 V and 429 S winners, 590 and 361 reached 1,024 again. At 1,280 steps, 543 and 346 remained valid. Backend differences can change a trajectory. The checks below compare windows [768, 896) and [896, 1024) only on CPU replays that reached 1,024. They are separate from the GPU atlas measurements above. All correlations are Spearman rank correlations.
 
-| [Statistic](../../leniax/statistics.py) | Interpretation and evidence |
+| [Statistic](https://github.com/morgangiraud/leniax/blob/7485d8cab0176021221ec79d71cd342cf5f15038/leniax/statistics.py) | Interpretation and evidence |
 | --- | --- |
 | `mass_density` | Mean intensity at occupied sites, computed per frame. Stable across windows (ρ = 0.991 V, 0.993 S). |
 | `mass_volume` | Number of sites above 10⁻⁷ divided by R². Stable (0.996, 0.994). The stopping rule allows up to 128 consecutive steps above 10. |
@@ -66,7 +68,7 @@ squared radius = (L / 2π)² (2 − |zₓ|² − |zᵧ|²)
 compactness    = effective area / (2π × squared radius)
 ```
 
-The [shape implementation](../../leniax/shape.py) guards zero denominators, clips each frame to [0, 1.05] and averages over the window. The ratio is invariant to translation across the world boundary. A small uniform disk scores near one. Widely separated bodies, long filaments and broad bands lower the score. The upper bound is empirical for this world size.
+The [shape implementation](https://github.com/morgangiraud/leniax/blob/7485d8cab0176021221ec79d71cd342cf5f15038/leniax/shape.py) guards zero denominators, clips each frame to [0, 1.05] and averages over the window. The ratio is invariant to translation across the world boundary. A small uniform disk scores near one. Widely separated bodies, long filaments and broad bands lower the score. The upper bound is empirical for this world size.
 
 Compactness has weak rank correlation with density (−0.057 V, −0.213 S) and strong CPU window agreement (0.992, 0.984). **All 243 distinct trajectories below 0.20 had multiple bright components at each of four sampled times.** There were 467 multipart trajectories at the midpoint, so the threshold catches only part of that class. Keep it as a continuous descriptor. A hard cutoff could discard interesting interactions.
 
@@ -76,7 +78,7 @@ The component check uses brightness above 0.5, at least 10 pixels and eight-way 
 
 1. Keep the existing optimizer and fitness. The [follow-up experiments](../022_behavioral_signals/README.md) use full density bounds to preserve stepping stones and compare size, morphology and movement. For the motion question, record both the lag-32 translation and its correlation as diagnostics. Low correlation makes displacement ambiguous.
 2. Record the fraction of surviving patterns that translate coherently, the single-body and multipart counts, and coverage in a common evaluation space. Repeat the fresh-start check separately. Higher occupancy on a search's own axes is expected by construction.
-3. Account for [CMA-ME's direction emitter](../../leniax/cma_me.py). It multiplies its random vector by the domain spans and projects raw features. A full-range move on [0, 10] has 100 times the characteristic weight of a full-range move on [0, 1] in that emitter. A paired MAP-Elites control can help isolate descriptor effects. Both current searches used one seed and retained only final elites, so the counts cannot establish a causal improvement in discovery rate.
+3. Account for [CMA-ME's direction emitter](https://github.com/morgangiraud/leniax/blob/7485d8cab0176021221ec79d71cd342cf5f15038/leniax/cma_me.py). It multiplies its random vector by the domain spans and projects raw features. A full-range move on [0, 10] has 100 times the characteristic weight of a full-range move on [0, 1] in that emitter. A paired MAP-Elites control can help isolate descriptor effects. Both current searches used one seed and retained only final elites, so the counts cannot establish a causal improvement in discovery rate.
 
 This 16-candidate CPU smoke test verifies the narrower density configuration. Use matched full budgets for the actual comparison.
 
@@ -89,7 +91,7 @@ PYTHONPATH=. JAX_PLATFORMS=cpu .venv/bin/python examples/qd_cmame.py \
 
 ## Reproduce
 
-Run from the repository root with the two original output directories available. The [analysis tool](../../tools/analyze_archive_axes.py) reads their `cmame/base/atlas.html` files. The optional `--replay` flag also uses `final.json` and runs the CPU checks. The CSV includes the source run and atlas ID for every clip, including overlaps. The scripts leave both searches untouched.
+Run from the repository root with the two original output directories available. The [analysis tool](https://github.com/morgangiraud/leniax/blob/7485d8cab0176021221ec79d71cd342cf5f15038/tools/analyze_archive_axes.py) reads their `cmame/base/atlas.html` files. The optional `--replay` flag also uses `final.json` and runs the CPU checks. The CSV includes the source run and atlas ID for every clip, including overlaps. The scripts leave both searches untouched.
 
 ```sh
 JAX_PLATFORMS=cpu OPENBLAS_NUM_THREADS=1 .venv/bin/python -m tools.analyze_archive_axes \

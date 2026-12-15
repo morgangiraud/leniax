@@ -1,144 +1,138 @@
-"""Archive selection, lossless display data, caching and comparable grids."""
+"""Organism archive selection, exact validation clips, map counts and run summaries."""
 
 import base64
 import io
 import json
 import sys
 
-import jax
 import numpy as np
 import pytest
 from PIL import Image
 
 from leniax import atlas
-from leniax.map_elites import Elite, GridArchive
 
 
-def _grid():
-    config = {
-        'algo': {'algorithm': 'cma_me', 'budget': 20},
-        'grid': {'shape': [8, 8], 'features_domain': [[0, 1], [0, 10]]},
-        'phenotype': ['behaviours.mass_density', 'behaviours.mass_volume'],
-        'world_params': {'R': 2, 'T': 10, 'nb_channels': 1},
-        'run_params': {'max_run_iter': 8, 'nb_init_search': 3, 'seed': 1},
-        'render_params': {'world_size': [8, 8]},
-        'main_path': '/private/path',
-        'note': '</script><script>untrusted()</script>',
-    }
-    grid = GridArchive(config)
-    for t, v in [(8, 1), (8, 4), (7, 6), (0, 10)]:
-        meta = {'main_path': '/private/path', 'algo': {'init_rng_key': [v, 1]}, 'world_params': dict(config['world_params'], T=v)}
-        grid.add(Elite([v], t, [.4, v], meta))
-    return grid
+def _run(root, *, empty=False):
+    root.mkdir()
+    individuals, groups, clips = [], [], {}
+    rows = [(0, '4-3', 'a', 8), (0, '4-3', 'b', 8), (0, '2-0', 'b', 16), (1, '4-3', 'c', 8)]
+    for i, (rule, cell, shared, side) in enumerate([] if empty else rows):
+        uid = f'individuals_{i}' if i < 3 else 'groups_0'
+        record = dict(id=uid, rule=rule, seed=1, start=i, step=64, side=side, horizon=4096, m=.25, s=.04,
+                      archive_bin=cell, cell=shared, multipart=i == 2, compactness=.28, coherent_speed=.6 if i == 1 else None,
+                      deformation=.15 if cell == '4-3' else None,
+                      tracks={'standard': dict(id=2, parents=[], frames=2)})
+        (individuals if i < 3 else groups).append(record)
+        clips[uid] = np.random.default_rng(i).integers(0, 256, size=(64, side, side), dtype=np.uint8)
+    archive = {} if empty else {'4-3': 'individuals_1', '2-0': 'individuals_2'}
+    run = dict(algorithm='map_elites', seed=1, recipe=dict(starts=32, shape=[128, 128]), events=[],
+               individuals=individuals, groups=groups, rules=[[.25, .04], [.25, .04]], archive=archive)
+    path = root / 'discovery.json'
+    path.write_text(json.dumps(run))
+    np.savez_compressed(root / 'clips.npz', **clips)
+    return path
 
 
 def _payload(path):
     html = path.read_text()
-    assert '{{' not in html and '/private/path' not in html
-    assert '<script>untrusted()' not in html
+    assert '{{' not in html and '<script>untrusted()' not in html
     return json.loads(html.split('id="data">')[1].split('</script>')[0])
 
 
-def test_selection_and_periodic_camera():
-    grid = _grid()
-    assert atlas._select(grid, None, None, None) == [1, 2]
-    assert atlas._select(grid, [3, 3, 2], None, 1) == [3, 2]
-    assert len(set(atlas._select(grid, None, 1, 2))) == 2
-    for invalid in (0, 4, 5):
-        with pytest.raises(ValueError, match='archive IDs'):
-            atlas._select(grid, [invalid], None, None)
-    grid.qd_config['run_params']['max_run_iter'] = 9
-    assert atlas._select(grid, None, None, None) == [1, 2, 3]
-    assert atlas._select(grid, None, 9, None) == []
-    assert atlas._center(np.array([255, 0, 0, 0, 255])) == (0, 2)
+def _decode(specimen):
+    sheet = np.asarray(Image.open(io.BytesIO(base64.b64decode(specimen['png']))))
+    side, cols = specimen['row']['side'], specimen['cols']
+    return sheet.reshape(-1, side, cols, side).transpose(0, 2, 1, 3).reshape(-1, side, side)
 
 
-def test_pack_tiled_pixels_round_trip():
-    clip = np.random.default_rng(0).integers(0, 256, (7, 8, 8), dtype=np.uint8)
-    packed = atlas._pack(clip, 4, {})
-    sheet = np.asarray(Image.open(io.BytesIO(base64.b64decode(packed['png']))))
-    assert packed['cols'] == 3
-    restored = sheet.reshape(3, 8, 3, 8).transpose(0, 2, 1, 3).reshape(-1, 8, 8)
-    np.testing.assert_array_equal(restored[:7], clip)
-
-
-def test_gallery_cache_and_shared_metrics(tmp_path, monkeypatch):
-    run = tmp_path / 'run #1'
-    run.mkdir()
-    archive = run / 'final.json'
-    _grid().save(archive)
+def test_gallery_preserves_ids_and_exact_validation_frames(tmp_path):
+    # The first crop and the winning crop have identical genes and archive bins.
+    # Only the original identifier ties a winner to the correct frames.
+    archive = _run(tmp_path / 'run')
     original = archive.read_bytes()
-    calls = []
-
-    def fake_replay(config, elites, **options):
-        for elite in elites:
-            calls.append(elite.solution)
-            clip = np.full((4, 8, 8), 128, np.uint8)
-            v = elite.features[1]
-            yield elite, clip, 1, 8, dict(mass_density=.4, mass_volume=v, mass_speed=.2)
-
-    monkeypatch.setattr(atlas.atlas_replay, 'replay', fake_replay)
     page = atlas.build_atlas(archive)
-    assert page == run / 'atlas.html'
+    assert page.name == 'atlas.html'
     data = _payload(page)
-    assert len(data['bins']) == 4
-    assert len(data['specimens']) == len(calls) == 2
-    for entry in data['specimens']:
-        assert entry['signals']['coherent_speed'] is None
-        assert 'compactness' in entry['signals']
-        assert set(entry['stats']) == {'mass_speed', 'mass_volume', 'mass_density'}
-    assert data['config']['note'] == _grid().qd_config['note']
-    atlas.build_atlas(archive)
-    assert len(calls) == 2
-    (tmp_path / 'atlas.html').write_text('older gallery with no report')
-    shortlist = run / 'shortlist.json'
-    shortlist.write_bytes(original)
-    assert atlas.build_atlas(shortlist) == run / 'shortlist.html'
-    assert atlas.build_atlas(archive, ids=[1]) == run / 'selection.html'
-    assert len(_payload(page)['specimens']) == 2
-    monkeypatch.setattr(sys, 'argv', ['atlas', str(tmp_path), '--index-only'])
-    monkeypatch.setattr(atlas.qd, 'search_devices', lambda *a: pytest.fail('index accessed a device'))
-    atlas.main()
-    report, = _payload(tmp_path / 'index.html')
-    assert report['link'] == 'run%20%231/atlas.html'
-    assert report['occupied'] == 4 and report['verified'] == report['survivors'] == 2
-    assert report['shared']['mass_speed'] == {'bins': 1, 'median': .2}
-    assert report['shared']['mass_volume'] == {'bins': 2, 'median': 2.5}
-    atlas.build_atlas(archive, device=jax.devices()[0], frames=4, ids=[1], output=run / 'pick.html')
-    assert len(calls) == 3
+    assert data['winners'] == [[2, 4, 3, 2, .28, .15], [3, 2, 0, 1, .28, None]]
+    assert {s['id'] for s in data['specimens']} == {2, 3}
+    with np.load(archive.with_name('clips.npz'), allow_pickle=False) as bank:
+        for item in data['specimens']:
+            assert item['kind'] == 'winner'
+            np.testing.assert_array_equal(_decode(item), bank[item['row']['id']])
+    assert atlas._center(np.array([255, 0, 0, 0, 255])) == (0, 2)
     assert archive.read_bytes() == original
 
 
-def test_clip_signals_use_individual_time_scale(tmp_path, monkeypatch):
-    archive = tmp_path / 'final.json'
-    _grid().save(archive)
-
-    def fake_replay(config, elites, **options):
-        for elite in elites:
-            yield elite, np.zeros((4, 8, 8), np.uint8), 0, 8, dict(mass_density=.4, mass_volume=elite.features[1], mass_speed=.2)
-
-    def signals(clip, stride, radius, time_scale):
-        assert clip.shape == (4, 8, 8) and clip.dtype == np.uint8
-        assert (stride, radius) == (1, 2)
-        return {'coherent_speed': time_scale}
-
-    monkeypatch.setattr(atlas.atlas_replay, 'replay', fake_replay)
-    monkeypatch.setattr(atlas, 'clip_signals', signals)
-    data = _payload(atlas.build_atlas(archive, stride=1))
-    assert {s['id']: s['signals']['coherent_speed'] for s in data['specimens']} == {1: 1, 2: 4}
-
-
-def test_drift_keeps_map_but_excludes_clip(tmp_path, monkeypatch):
-    archive = tmp_path / 'final.json'
-    _grid().save(archive)
-
-    def drift(config, elites, **options):
-        for elite in elites:
-            yield elite, [], 1, 5, {}
-
-    monkeypatch.setattr(atlas.atlas_replay, 'replay', drift)
-    data = _payload(atlas.build_atlas(archive))
-    assert data['skipped'] == [1, 2] and data['specimens'] == []
-    assert len(data['bins']) == 4
+def test_all_and_manual_selection_include_groups_outside_the_grid(tmp_path):
+    archive = _run(tmp_path / 'A')
+    overview = _payload(atlas.build_atlas(archive, include_all=True))
+    assert {s['id']: s['kind'] for s in overview['specimens']} == {1: 'individual', 2: 'winner', 3: 'winner', 4: 'group'}
+    assert len(overview['winners']) == 2
+    assert overview['run']['individuals'] == 3 and overview['run']['groups'] == 1
+    assert overview['run']['cells'] == 2 and overview['run']['successful'] == 1
+    assert overview['run']['moving'] == 1 and overview['run']['multipart'] == 1
+    page = atlas.build_atlas(archive, ids=[1, 1, 4])
+    assert page.name == 'selection.html'
+    assert {s['id'] for s in _payload(page)['specimens']} == {1, 4}
+    assert _payload(archive.with_name('atlas.html')) == overview
+    for invalid in (0, -1, 5):
+        with pytest.raises(ValueError, match='specimen IDs'):
+            atlas.build_atlas(archive, ids=[invalid])
     with pytest.raises(ValueError, match='output'):
         atlas.build_atlas(archive, output=archive)
+
+
+def test_lineage_links_are_scoped_to_the_same_rule_and_start(tmp_path):
+    archive = _run(tmp_path / 'family')
+    data = json.loads(archive.read_text())
+    data['family'] = dict(version='v2', channels=3, filters='[{},{}]')
+    data['rules'][0] += [.3, .02, 1, .7, 10]
+    data['individuals'][1]['start'] = data['groups'][0]['start'] = 0
+    data['individuals'][1]['tracks']['standard']['id'] = 4
+    event = dict(rule=0, start=0, step=32, kind='split', parents=[3], children=[4, 5])
+    data['events'] = [event, dict(event, rule=1), dict(event, start=1)]
+    archive.write_text(json.dumps(data))
+    page = _payload(atlas.build_atlas(archive, ids=[2]))
+    assert page['run']['channels'] == 3 and page['run']['kernels'] == 2
+    specimen, = page['specimens']
+    assert specimen['rule'] == data['rules'][0]
+    assert specimen['source'] == [1, 2]
+    assert specimen['events'] == [event]
+
+
+def test_cli_and_comparison_include_empty_runs_and_skip_unrelated_files(tmp_path, monkeypatch):
+    archive = _run(tmp_path / 'run #1')
+    _run(tmp_path / 'empty', empty=True)
+    (tmp_path / 'old').mkdir()
+    (tmp_path / 'old/atlas.html').write_text('unrelated gallery')
+    (tmp_path / 'old/atlas.json').write_text('{}')
+    monkeypatch.setattr(sys, 'argv', ['atlas', str(tmp_path), '--limit', '1'])
+    atlas.main()
+    before = _payload(tmp_path / 'index.html')
+    empty, report = before
+    assert report['link'] == 'run%20%231/atlas.html'
+    assert report['occupied'] == report['cells'] == 2 and report['clips'] == 1
+    assert report['winner_cells'] == 1 and empty['winner_cells'] == 0
+    assert report['preview'][0]['side'] in (8, 16)
+    assert empty['occupied'] == empty['clips'] == 0 and not empty['preview']
+    assert _payload(tmp_path / 'empty/atlas.html')['specimens'] == []
+    monkeypatch.setattr(sys, 'argv', ['atlas', str(tmp_path), '--index-only'])
+    monkeypatch.setattr(atlas, 'build_atlas', lambda *a, **kw: pytest.fail('index should read only reports'))
+    archive.unlink()
+    atlas.main()
+    assert _payload(tmp_path / 'index.html') == before
+
+
+def test_reject_invalid_clip_and_winner_references(tmp_path):
+    archive = _run(tmp_path / 'organisms')
+    run = json.loads(archive.read_text())
+    run['individuals'][1]['note'] = '</script><script>untrusted()</script>'
+    archive.write_text(json.dumps(run))
+    assert _payload(atlas.build_atlas(archive, ids=[2]))['specimens'][0]['row']['note'] == run['individuals'][1]['note']
+    np.savez(archive.with_name('clips.npz'), individuals_1=np.zeros((64, 8, 8), np.float32))
+    with pytest.raises(ValueError, match='clip'):
+        atlas.build_atlas(archive)
+    run['archive']['4-3'] = 'groups_0'
+    archive.write_text(json.dumps(run))
+    with pytest.raises(ValueError, match='reference an individual'):
+        atlas.build_atlas(archive)

@@ -1,12 +1,28 @@
-"""MAP-Elites and the sparse behavior grid shared by both search algorithms."""
+"""MAP-Elites and the sparse organism grid shared by both search algorithms."""
 
 from abc import ABC, abstractmethod
-from dataclasses import asdict, dataclass
-import json
+from dataclasses import dataclass
 import math
-from pathlib import Path
 
 import numpy as np
+
+
+@dataclass(frozen=True)
+class Discovery:
+    """One independently viable organism from a proposed rule."""
+
+    fitness: float
+    features: list[float]
+    metadata: dict
+
+
+@dataclass(frozen=True)
+class Feedback:
+    """A rule's contributions in distinct archive bins, in proposal order."""
+
+    new_bins: int
+    improved_bins: int
+    gain: float
 
 
 @dataclass
@@ -40,10 +56,6 @@ class GridArchive:
         values = np.asarray(features, dtype=float)
         if values.shape != self.lower_bounds.shape or not np.isfinite(values).all():
             raise ValueError("Expected one finite descriptor per grid dimension")
-        # The original CMA-ME experiments nudged boundary values into the upper
-        # bin. Keep this specific to those searches, including when reloading JSON.
-        if self.algorithm == 'cma_me':
-            values = np.minimum(values + 1e-6, self.upper_bounds - 1e-6)
         scaled = (values - self.lower_bounds) / (self.upper_bounds - self.lower_bounds)
         return tuple(map(int, np.clip(scaled * self.shape, 0, np.asarray(self.shape) - 1)))
 
@@ -62,26 +74,6 @@ class GridArchive:
             return 1, gain
         return 0, gain
 
-    def save(self, path) -> None:
-        """Replace the last complete archive only after writing the new results."""
-        path = Path(path)
-        data = {'version': 1, 'config': self.qd_config, 'elites': [asdict(e) for e in self.elites.values()]}
-        temp = path.with_suffix('.tmp')
-        temp.write_text(json.dumps(data, allow_nan=False), encoding='utf-8')
-        temp.replace(path)
-
-    @classmethod
-    def load(cls, path) -> 'GridArchive':
-        if Path(path).suffix == '.p':
-            raise ValueError("Legacy pickle archives require the previous Leniax version. Use a JSON grid archive.")
-        data = json.loads(Path(path).read_text(encoding='utf-8'))
-        if data['version'] != 1:
-            raise ValueError("Unknown grid archive version")
-        archive = cls(data['config'])
-        for values in data['elites']:
-            archive.add(Elite(**values))
-        return archive
-
 
 class GridSearch(ABC):
     """Shared ask/tell lifecycle for searches on the same behavior grid."""
@@ -90,7 +82,6 @@ class GridSearch(ABC):
 
     def __init__(self, config: dict):
         algo = config['algo']
-        # Record the actual strategy, including when a caller directly constructs it.
         if algo.get('algorithm', 'map_elites') != self.algorithm:
             config = {**config, 'algo': {**algo, 'algorithm': self.algorithm}}
         self.archive = GridArchive(config)
@@ -115,34 +106,56 @@ class GridSearch(ABC):
         self._batch = self._sample(n)
         return self._batch
 
-    def tell(self, fitness, features, metadata) -> None:
-        """Score the pending batch in sampling order with one replay configuration per candidate."""
+    def tell(self, results: list[list[Discovery]]) -> list[Feedback]:
+        """Archive zero or more organisms per candidate and credit each rule once.
+
+        Supply results in ask order. A failed candidate has an empty list. Only
+        the best organism per rule and bin can earn credit, with ties going to
+        the first observation. Candidates compete in proposal order.
+        """
         if self._batch is None:
             raise RuntimeError("Request a batch before scoring it")
-        if not len(self._batch) == len(fitness) == len(features) == len(metadata):
-            raise ValueError("Every candidate needs a fitness, descriptor vector and metadata")
-        scores = np.asarray(fitness, dtype=float)
-        descriptors = np.asarray(features, dtype=float)
-        if scores.shape != (len(self._batch),) or not np.isfinite(scores).all():
-            raise ValueError("Each candidate needs a finite fitness")
-        if descriptors.shape != (len(self._batch), len(self.archive.shape)) or not np.isfinite(descriptors).all():
-            raise ValueError("Each candidate needs one finite descriptor per grid dimension")
-        self._update(self._batch, scores, descriptors, metadata)
+        if len(results) != len(self._batch):
+            raise ValueError("Expected one list of discoveries per candidate")
+
+        # Validate the whole generation before inserting any organism.
+        candidates = [self._winners(row, items) for row, items in zip(self._batch, results, strict=True)]
+        scores = []
+        accepted = []
+        feedback = []
+        for winners in candidates:
+            scores.append(max((e.fitness for e in winners), default=None))
+            inserted = []
+            new = 0
+            gain = 0.
+            for elite in winners:
+                rank, delta = self.archive.add(elite)
+                if rank:
+                    inserted.append(elite)
+                    new += int(rank == 2)
+                    gain += delta
+            accepted.append(inserted)
+            feedback.append(Feedback(new, len(inserted) - new, gain))
+        self._update(self._batch, scores, accepted, feedback)
         self._batch = None
+        return feedback
+
+    def _winners(self, genes: np.ndarray, items: list[Discovery]) -> list[Elite]:
+        winners: dict[tuple[int, ...], Elite] = {}
+        for item in items:
+            index = self.archive.get_index(item.features)
+            if not math.isfinite(item.fitness):
+                raise ValueError("Fitness must be finite")
+            if index not in winners or item.fitness > winners[index].fitness:
+                winners[index] = Elite(genes.tolist(), float(item.fitness), list(map(float, item.features)), item.metadata)
+        return list(winners.values())
 
     @abstractmethod
     def _sample(self, n: int) -> np.ndarray:
         """Generate the next batch from the current archive."""
 
-    @abstractmethod
-    def _update(self, genes, scores, descriptors, metadata):
-        """Insert scored candidates and update any sampling distributions."""
-
-    def _insert(self, genes, scores, descriptors, metadata):
-        return [
-            self.archive.add(Elite(row.tolist(), float(score), values.tolist(), config))
-            for row, score, values, config in zip(genes, scores, descriptors, metadata)
-        ]
+    def _update(self, genes: np.ndarray, scores: list[float | None], accepted: list[list[Elite]], feedback: list[Feedback]) -> None:
+        """Adapt any sampling distributions after the generation has been inserted."""
 
 
 class MapElites(GridSearch):
@@ -156,6 +169,3 @@ class MapElites(GridSearch):
         genes = np.asarray([e.solution for e in self.archive.elites.values()])
         parents = genes[self.rng.integers(len(genes), size=n)]
         return np.clip(parents + self.rng.normal(0, self.sigma, parents.shape), self.low, self.high)
-
-    def _update(self, genes, scores, descriptors, metadata):
-        self._insert(genes, scores, descriptors, metadata)

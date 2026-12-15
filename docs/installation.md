@@ -12,8 +12,8 @@ cd leniax
 make demo
 ```
 
-The launcher creates `.venv` and runs two small searches. Each evaluates 128
-candidates with eight starts for up to 160 steps. Open `outputs/index.html`
+The launcher creates `.venv` and runs two small searches. Each evaluates eight
+rules with 32 starts per rule and validates isolates through step 4,096. Open `outputs/index.html`
 in your browser to compare the two algorithms. Click **Explore** to browse a
 run, or choose a thumbnail to play that creature. Each `atlas.html` also works
 on its own, so you can copy one gallery to another machine.
@@ -26,13 +26,12 @@ If Make is unavailable, run the same demo directly with Bash and open
 `outputs/index.html`.
 
 ```sh
-bash scripts/search.sh cpu both base algo.budget=128 algo.batch_size=16 \
-    run_params.nb_init_search=8 run_params.max_run_iter=160
+bash scripts/search.sh cpu both base algo.budget=8 algo.batch_size=4 run_params.seed=2
 ```
 
 ## Development and tests
 
-The CPU environment supports Python 3.11 and 3.12. Run these commands from
+Leniax requires Python 3.12 for CPU and GPU installations. Run these commands from
 the checkout for the development tools and unit tests.
 
 ```sh
@@ -43,7 +42,7 @@ uv run --no-sync make test
 For the complete example suite, first install the FFmpeg executable using your system package manager. The default JAX environment includes the training examples and both CMA-ME and MAP-Elites search.
 
 ```sh
-uv sync --locked
+uv sync --locked --python 3.12
 uv run --no-sync make ci
 ```
 
@@ -65,7 +64,7 @@ GPU request fails when no GPU is available. You can still run `make demo` on CPU
 For a larger search with two GPUs, run the following from the repository root.
 
 ```sh
-CUDA_VISIBLE_DEVICES=0,1 bash scripts/search.sh gpu cmame base algo.batch_size=128 ++algo.chunk_size=64
+CUDA_VISIBLE_DEVICES=0,1 bash scripts/search.sh gpu cmame base algo.budget=256 algo.batch_size=32 ++algo.chunk_size=16
 ```
 
 To benchmark the GPU setup after running the launcher, activate its environment.
@@ -78,12 +77,12 @@ export CUDA_DEVICE_ORDER=PCI_BUS_ID
 export CUDA_VISIBLE_DEVICES=0,1
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 python -c "import jax; print(jax.local_devices(backend='gpu'))"
-python -m benchmarks.search --device gpu --devices all --staged --steps 32 --starts 2 --repetitions 1
+python -m benchmarks.search --device gpu --devices all --budget 16 --batch-size 8 --repetitions 1
 ```
 
 Use the activated environment's `python` for GPU commands.
 Replace `0,1` with the indices you intend to use from `nvidia-smi`. JAX
 numbers visible devices from zero. `--devices all` uses every visible GPU.
 The optimizer and archive stay in one process on the host. See the
-[scaling benchmarks](../benchmarks/README.md#local-gpus-and-profiling)
+[scaling benchmarks](../benchmarks/README.md#quality-diversity-search)
 for single-GPU and multi-GPU checks.

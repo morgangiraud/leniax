@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import json
 from types import SimpleNamespace
 
 import jax
@@ -42,15 +43,15 @@ def test_environment_reports_each_selected_device():
     second = SimpleNamespace(platform="gpu", device_kind="test", id=4, memory_stats=lambda: None)
     report = utilities.environment(first, second)
     assert report["device_count"] == 2
-    assert report["peak_device_bytes"] == 123  # Preserve the first-device field for older consumers.
+    assert report["peak_device_bytes"] == 123
     assert report["devices"] == [
         {"id": 2, "kind": "test", "peak_device_bytes": 123},
         {"id": 4, "kind": "test", "peak_device_bytes": None},
     ]
 
 
-def test_search_profile_runs_an_extra_untimed_evaluation(monkeypatch, tmp_path, capsys):
-    import json
+def test_search_profile_and_cli_cover_both_optimizers(monkeypatch, tmp_path, capsys):
+    from leniax.organism_search import Collection
 
     calls = []
 
@@ -59,34 +60,46 @@ def test_search_profile_runs_an_extra_untimed_evaluation(monkeypatch, tmp_path, 
         calls.append(path)
         yield
 
-    def build(config, **kwargs):
-        assert kwargs["fft"] == "real"
-        assert kwargs["chunk_size"] == 1
-        assert kwargs["devices"] == (jax.devices("cpu")[0],)
-        assert not kwargs.get("staged", False)
-
-        def evaluate(batch):
-            calls.append(kwargs.get("workers", 1))
-            for ind in batch:
-                ind.fitness = 3
-                ind.features = [0.3, 0.9]
-                ind.set_init_props(ind.rng_key, [0])
-            return batch
-
-        return evaluate
+    def evaluate(params, ids, seed, family, devices, threads, pool, scratch, chunk_size):
+        assert chunk_size == 1 and pool is not None and scratch == tmp_path
+        assert devices == (jax.devices("cpu")[0],)
+        calls.append(ids.tolist())
+        rows = [
+            dict(rule=int(i), start=2, step=64, cell='1-2-3-4', archive_bin='6-2', compactness=.42, deformation=.1,
+                 state=np.ones((1, 8, 8), np.float32), clip=np.ones((2, 8, 8), np.uint8))
+            for i in ids if i != 1
+        ]
+        return Collection(individuals=rows, proposals=len(rows))
 
     monkeypatch.setattr(jax.profiler, "trace", trace)
-    monkeypatch.setattr(search.qd, "build_eval_lenia_config_mem_optimized_fn", build)
-    monkeypatch.setattr("sys.argv", [
-        "benchmarks.search", "--workers", "2", "--chunk-size", "1", "--real-fft",
-        "--profile-dir", str(tmp_path), "--repetitions", "1", "--starts", "3", "--generation", "2", "--staged",
-    ])
+    monkeypatch.setattr(search.qd, "_evaluate", evaluate)
+    args = ["benchmarks.search", "--workers", "2", "--chunk-size", "1", "--scratch", str(tmp_path),
+            "--repetitions", "1", "--budget", "3", "--batch-size", "2"]
+    output = tmp_path / "baseline.json"
+    monkeypatch.setattr("sys.argv", args + ["--profile-dir", str(tmp_path), "--output", str(output)])
     search.main()
-    report = json.loads(capsys.readouterr().out)
-    # A full reference generation, first and warm evaluations, then a separate traced evaluation.
-    assert calls == [1, 2, 2, str(tmp_path), 2]
-    assert len(report["timing"]["warm_seconds"]) == 1
-    assert report["starts_per_second"] == pytest.approx(3 * report["candidates_per_second"])
+    reports = json.loads(capsys.readouterr().out)
+    assert reports == json.loads(output.read_text())
+    assert set(reports) == {"map_elites", "cma_me"}
+    expected = []
+    for algorithm, report in reports.items():
+        # Each measurement starts a new optimizer. Profile after the two timed searches.
+        batch = [[0, 1], [2]]
+        expected += batch * 2 + [str(tmp_path / algorithm)] + batch
+        assert report["workload"]["algorithm"] == algorithm
+        assert report["workload"]["recipe"]["shape"] == [128, 128]
+        assert report["workload"]["isolation_steps"] == 4096
+        assert len(report["timing"]["warm_seconds"]) == 1
+        assert report["starts_per_second"] == pytest.approx(32 * report["candidates_per_second"])
+        assert report["generations"][-1] == dict(evaluations=3, archive_bins=1, individuals=2, successful_rules=2, qd_score=1 / 32)
+        assert report["outcome"]["winners"]["6-2"] == ["individuals_0", 0, 2, 64, "1-2-3-4"]
+    assert calls == expected
+
+    monkeypatch.setattr("sys.argv", args + ["--compare", str(output), "--algorithm", "cma_me"])
+    search.main()
+    comparison = json.loads(capsys.readouterr().out)
+    assert list(comparison) == ["cma_me"]
+    assert comparison["cma_me"]["speedup"] > 0
 
 
 @pytest.mark.parametrize("actual", [np.ones((1, 2)), np.array([1, np.nan])])
@@ -97,29 +110,22 @@ def test_consistency_rejects_broadcasts_and_nan(actual):
 
 def test_search_comparison_requires_same_work_and_results():
     baseline = {
-        "environment": {"backend": "cpu", "device": "cpu", "logical_cpus": 2},
-        "workload": {"seed": 1},
+        "environment": {"backend": "cpu", "device": "cpu", "logical_cpus": 2, "devices": [{"kind": "cpu"}]},
+        "workload": {"seed": 1, "algorithm": "map_elites"},
         "timing": {"median_seconds": 6.0},
-        "fitness": [3],
-        "bins": [[1, 2]],
-        "occupied_bins": 1,
-        "new_full_length_bins": 1,
-        "features": [[0.3, 0.9]],
-        "winners": [[0, 2]],
+        "outcome": {"rules_sha256": "abc", "winners": {"3-5": ["individuals_0", 1, 2, 64, "1-2-3-4"]}},
+        "generations": [{"archive_bins": 1, "qd_score": .25}],
     }
     assert search.compare(baseline, {**baseline, "timing": {"median_seconds": 3.0}}) == 2
-    environment = {**baseline["environment"], "device_count": 2, "devices": [{"kind": "cpu"}, {"kind": "cpu"}]}
+    environment = {**baseline["environment"], "devices": [{"kind": "cpu"}, {"kind": "cpu"}]}
     assert search.compare(baseline, {**baseline, "environment": environment}) == 1
     environment["devices"][1]["kind"] = "other"
     with pytest.raises(ValueError, match="mixed device kinds"):
         search.compare(baseline, {**baseline, "environment": environment})
-    with pytest.raises(ValueError):
-        search.compare(baseline, {**baseline, "workload": {"seed": 2}})
-    # Untagged reports are from the original CMA-ME benchmark.
-    assert search.compare(baseline, {**baseline, "workload": {"seed": 1, "algorithm": "cma_me"}}) == 1
-    with pytest.raises(ValueError):
-        search.compare(baseline, {**baseline, "workload": {"seed": 1, "algorithm": "map_elites"}})
-    for change in ({"fitness": [2]}, {"features": [[0.9, 0.3]]}, {"winners": [[0]]}, {"bins": [[1, 3]]}):
+    for change in ({"seed": 2}, {"algorithm": "cma_me"}):
+        with pytest.raises(ValueError, match="settings"):
+            search.compare(baseline, {**baseline, "workload": {**baseline["workload"], **change}})
+    for change in ({"outcome": {"winners": {}}}, {"generations": [{"archive_bins": 2, "qd_score": .25}]}):
         with pytest.raises(AssertionError):
             search.compare(baseline, {**baseline, **change})
 

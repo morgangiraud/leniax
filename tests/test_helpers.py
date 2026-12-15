@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from hydra import compose, initialize_config_dir
 
-from leniax import helpers, qd, runner, utils
+from leniax import discovery, helpers, initializations, organism_search, qd, runner, utils
 from leniax.lenia import LeniaIndividual
 
 
@@ -57,13 +57,14 @@ def test_search_counts_attempts_on_success_and_exhaustion(example: str) -> None:
 
 
 @pytest.mark.parametrize('path', sorted((ROOT / 'conf').glob('config_qd_cmame*.yaml')), ids=lambda p: p.stem)
-def test_shipped_qd_config_generates_initial_states(path: Path) -> None:
+def test_shipped_qd_config_generates_initial_states(path: Path, monkeypatch) -> None:
     config = _compose(path.parent, path.stem)
-    config['run_params']['nb_init_search'] = 2
-    params = [0.5] * len(config['genotype'])
-    individual = LeniaIndividual(config, jax.random.PRNGKey(0), params)
-    _, (cells, *_) = qd.get_dynamic_args(config, [individual])
-    assert cells.shape == (1, 2, config['world_params']['nb_channels'], *config['render_params']['world_size'])
+    family = qd._family(config)
+    genes = np.full((1, len(config['genotype'])), .5)
+    params = qd.decode_rules(config, genes, family)
+    monkeypatch.setattr(discovery, 'observe', lambda worlds, *args, **kwargs: (None, worlds))
+    cells = organism_search._observe(organism_search.DISCOVERY, params, np.array([0]), 42, family)
+    assert cells.shape == (1, 32, config['world_params']['nb_channels'], 128, 128)
     assert np.isfinite(cells).all()
     assert np.any(cells > 0)
 
@@ -73,5 +74,5 @@ def test_memory_optimized_example_generates_initial_states() -> None:
     config = _compose(Path(module.config_path), module.config_name)
     config['run_params']['nb_init_search'] = 2
     individual = LeniaIndividual(config, jax.random.PRNGKey(0))
-    _, (cells, *_) = qd.get_dynamic_args(config, [individual])
+    _, (cells, *_) = initializations.prepare_batch([individual])
     assert cells.shape[:2] == (1, 2)

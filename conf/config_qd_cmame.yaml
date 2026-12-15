@@ -6,34 +6,31 @@ defaults:
   - archive: discovery
   - _self_
 
+version: 2
 world_params:
-  get_state_fn_slug: 'v1'
+  get_state_fn_slug: v1
+
 kernels_params:
-  k:
-    - k_id: 0
-      q: 4
-      r: 1
-      b: '1'
-      gf_id: 0
-      m: 0.17
-      s: 0.015
-      h: 1
-      c_in: 0
-      c_out: 0
+  - k_slug: circle_2d
+    k_params: [1, [1.0]]
+    kf_slug: poly_quad
+    kf_params: [4]
+    gf_slug: poly_quad4
+    gf_params: [0.17, 0.015]
+    h: 1
+    c_in: 0
+    c_out: 0
+
 run_params:
   nb_init_search: 32
-  max_run_iter: 1024
+  max_run_iter: 4096
 
 genotype:
-  - key: kernels_params.k.0.m
-    domain: 
-      - .1
-      - .6
+  - key: kernels_params.0.gf_params.0
+    domain: [0.1, 0.6]
     type: float
-  - key: kernels_params.k.0.s
-    domain: 
-      - 0.
-      - .1
+  - key: kernels_params.0.gf_params.1
+    domain: [0.0, 0.1]
     type: float
 
 grid:
@@ -43,9 +40,6 @@ algo:
   algorithm: cma_me
   budget: 4096
   batch_size: 16
-  sampling_domain:
-    - 0.
-    - 1.
-  # Initial CMA step size and Gaussian mutation scale
+  sampling_domain: [0.0, 1.0]
   sigma0: 0.15
   mut_sigma0: 0.01

@@ -2,14 +2,14 @@
 
 from pathlib import Path
 
-import jax
 import numpy as np
 import pytest
 from hydra import compose, initialize_config_dir
 
 from leniax import qd, utils
-from leniax.map_elites import Elite, GridArchive
-from tools.score_signals import _candidate_keys, _cutoff_winners, evaluation_cell
+from leniax.map_elites import GridArchive
+from leniax.evaluation import evaluation_cell
+from leniax.organism_replay import archive_features
 
 
 def _config(suffix='', *overrides):
@@ -27,63 +27,36 @@ def test_discovery_defaults_keep_missing_motion_separate_from_stationary(suffix)
     for algorithm in ('map_elites', 'cma_me'):
         cfg['algo']['algorithm'] = algorithm
         grid = GridArchive(cfg)
-        for raw, expected in [(-1., 0), (0., 1), (1., grid.shape[1] - 1)]:
-            cfg['behaviours'] = {'compactness': .525, 'deformation': raw}
-            assert grid.get_index(qd._archive_features(cfg)) == (grid.shape[0] // 2, expected)
+        for raw, expected in [(None, 0), (0., 1), (1., grid.shape[1] - 1)]:
+            features = archive_features(dict(compactness=.525, deformation=raw))
+            assert grid.get_index(features) == (grid.shape[0] // 2, expected)
 
 
-def test_archive_modes_and_overrides_resolve_before_calibration():
-    cfg = _config('', 'archive=coverage')
-    assert cfg['phenotype'] == ['behaviours.mass_density', 'behaviours.mass_volume']
-    assert cfg['grid']['signal_bounds'] == [[0., 1.], [0., 10.]]
-    cfg = _config('', 'archive=locomotion', 'grid.shape=[16,64]')
-    assert cfg['phenotype'] == ['behaviours.compactness', 'behaviours.coherent_speed']
-    assert cfg['grid']['signal_bounds'] == [[0., 1.05], [-1 / 63, 1.]]
-    assert 'signal_bounds' not in _config('', 'archive=legacy')['grid']
-    custom = _config('', 'phenotype=[behaviours.mass_density,behaviours.mass_volume]',
-                     'grid.features_domain=[[0.25,1],[0,10]]')
-    assert 'signal_bounds' not in custom['grid']
-    with pytest.raises(ValueError, match='at least two bins'):
-        _config('', 'grid.shape=[16,1]')
+def test_reject_unvalidated_archive_and_world_size():
+    with pytest.raises(ValueError, match='compactness'):
+        qd._family(_config('', 'grid.shape=[32,32]'))
+    with pytest.raises(ValueError, match='32 starts'):
+        qd._family(_config('', 'render_params.size_power2=8'))
+    with pytest.raises(ValueError, match='radius'):
+        qd._family(_config('', 'kernels_params.0.k_params.0=2'))
+    with pytest.raises(ValueError, match='compactness'):
+        qd._family(_config('', 'grid.signal_bounds=[[0,1],[0,1]]'))
 
 
-def test_motion_unavailable_and_stationary_have_distinct_bins():
-    config = _config('', 'phenotype=[behaviours.coherent_speed,behaviours.mass_volume]', 'grid.shape=[64,64]')
-    config['behaviours'] = {'coherent_speed': -1., 'mass_volume': 5.}
-    grid = GridArchive(config)
-    assert grid.get_index(qd._archive_features(config)) == (0, 32)
-    config['behaviours']['coherent_speed'] = 0.
-    assert grid.get_index(qd._archive_features(config)) == (1, 32)
-    config['behaviours']['mass_volume'] = np.inf
-    with pytest.raises(ValueError, match='nonfinite'):
-        qd._archive_features(config)
-    config['grid']['features_domain'][1][1] = 10.
-    with pytest.raises(ValueError, match='grid domain'):
-        qd._archive_features(config)
+@pytest.mark.parametrize('override', ['world_params.nb_channels=2', 'kernels_params.0.c_in=-1', 'kernels_params.0.c_out=1'])
+def test_reject_invalid_channel_routing(override):
+    with pytest.raises(ValueError, match='channel'):
+        qd._family(_config('', override))
 
 
-@pytest.mark.parametrize('budget, batch', [(64, 4), (10, 8), (4, 8)])
-def test_discovery_cutoff_matches_candidate_keys(budget, batch):
-    cfg = {'algo': {'batch_size': batch, 'budget': budget}, 'run_params': {'seed': 1}}
-    key = utils.seed_everything(1)
-    keys = []
-    for i in range(0, budget, batch):
-        key, *candidates = jax.random.split(key, 1 + min(batch, budget - i))
-        keys.extend(tuple(k.tolist()) for k in candidates)
-    np.testing.assert_array_equal(_candidate_keys(cfg), keys)
-
-
-def test_cutoff_only_counts_survivors_already_present():
-    cfg = {'algo': {'batch_size': 4, 'budget': 12}, 'run_params': {'seed': 1, 'max_run_iter': 128},
-           'grid': {'features_domain': [[0., 1.]], 'shape': [4]}}
-    keys = _candidate_keys(cfg)
-    grid = GridArchive(cfg)
-    for i, feature, fitness in [(0, .1, 10), (1, .5, 128), (4, .1, 128), (5, .5, 128), (7, .9, 40)]:
-        grid.add(Elite([i], fitness, [feature], {'algo': {'init_rng_key': keys[i].tolist()}}))
-    assert [e.solution for e in _cutoff_winners(grid, 4)] == [[1]]
-    assert [e.solution for e in _cutoff_winners(grid, 8)] == [[4], [1]]
-    with pytest.raises(ValueError, match='does not prove'):
-        _cutoff_winners(grid, 9)
+def test_weighted_channels_require_incoming_filters():
+    config = _config('_3c6k')
+    for kernel in config['kernels_params']:
+        kernel['c_out'] = 0
+    with pytest.raises(ValueError, match='channel'):
+        qd._family(config)
+    config['world_params']['weighted_average'] = False
+    assert not qd._family(config).weighted
 
 
 def test_evaluation_cell_is_invariant_to_world_seam():

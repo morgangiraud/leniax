@@ -145,5 +145,23 @@ register: Dict[str, Callable] = {
     'random_uniform': random_uniform,
     'perlin': perlin,
     'cropped_perlin': cropped_perlin,
-    'perlin_local': cropped_perlin,  # legacy v2 archives
 }
+
+
+def prepare_batch(individuals, fft=True):
+    """Build simulator inputs for run_scan_mem_optimized on fixed configurations."""
+    from .kernels import get_kernels_and_mapping
+
+    batches = []
+    for individual in individuals:
+        config = individual.get_config()
+        world = config['world_params']
+        channels = world['nb_channels']
+        shape = config['render_params']['world_size']
+        starts = config['run_params']['nb_init_search']
+        initialize = register[config['algo']['init_slug']]
+        key, cells = initialize(individual.rng_key, starts * channels, shape, world['R'], config['kernels_params'][0]['gf_params'])
+        kernel, mapping = get_kernels_and_mapping(config['kernels_params'], shape, channels, world['R'], fft)
+        batches.append((cells.reshape(starts, channels, *shape), kernel, mapping.get_gf_params(),
+                        mapping.get_kernels_weight_per_channel(), jnp.asarray(world['T'])))
+    return key, tuple(jnp.stack(group) for group in zip(*batches, strict=True))

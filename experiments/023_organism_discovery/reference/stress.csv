@@ -1,0 +1,8 @@
+case,crop,sites,live1024,live4096
+empty,128,0,0,0
+decay,128,1,0,0
+growth,128,225,0,0
+seed155_rule4,512,16669,0,0
+seed155_rule4,256,4313,0,0
+seed153_rule65,512,12400,0,0
+oversize,,487,,

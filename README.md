@@ -63,20 +63,43 @@ Then use your favorite browser to access the localhost URL of the `docs/_build/h
 
 ### Finding multiple organisms in one world
 
-[Experiment 023](experiments/023_organism_discovery/README.md) follows separate
-regions through contact, crops their floating-point states and validates them
-in isolation. One source can yield several independent discoveries. The screen
-compares four world layouts and ten initialization recipes at equal source area.
-To try two rules on CPU, run
+Use `leniax.organism_search` to find zero, one or many independent organisms
+per source. It accepts raw growth parameters `(m, s)` for single-channel Lenia
+v1 with radius 13 and time constant 10. Each rule gets 32 independent 128²
+worlds of full-field Perlin noise with nominal spacing 2R and a bias toward
+lower amplitudes. The tracker samples every 16 steps through step 256.
+The same recipe works from a checkout or an installed package.
 
 ```sh
-JAX_PLATFORMS=cpu uv run python -m tools.search_organisms --trial 128x128-pilot-native-501 \
-  --per-cohort 1 --batch 1 --workers 2 --output outputs/organism-cpu-smoke
+python -m leniax.organism_search --rule 0.3689554 0.069171744 --seed 601 \
+  --output outputs/organism-example
 ```
 
-Each trial saves replayable crops, lineages and a passive compactness ×
-deformation archive. The experiment has a separate output format and leaves
-optimizer feedback unchanged.
+Use a new output directory for each run. For a batch, repeat `--rule` or
+supply `--rules rules.csv` with columns `m,s`. The seed and row order determine
+the initial worlds. Set `--workers` to parallelize extraction and `--scratch`
+to place its temporary files on a fast volume. In Python, use
+
+```python
+from leniax.organism_search import discover
+
+found = discover([[0.3689554, 0.069171744]], seed=601)
+for cell, organism in found.archive.items():
+    print(cell, organism["rule"], organism["start"], organism["state"].shape)
+```
+
+Each crop is replayed in isolation to steps 1,024 and 4,096. The output
+`discovery.json` records individual organisms, source interactions, groups
+and the first individual in each 16 × 16 compactness × deformation bin.
+Each record ID indexes its original float32 crop in `states.npz`.
+Behavior descriptors come from the end of replay. Unresolved mergers and
+multiple terminal regions stay outside the archive. Persistence at two
+endpoints allows stationary survivors and does not prove indefinite stability
+or species identity.
+
+See the [world-size screen](experiments/023_organism_discovery/README.md)
+and [recipe selection](experiments/024_discovery_selection/README.md).
+This pipeline has a separate output format and leaves optimizer feedback unchanged.
 
 ### CMA-ME and MAP-Elites search
 

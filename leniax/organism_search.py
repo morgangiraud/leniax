@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import argparse
+import csv
+import json
+import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, field
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from .organism_replay import extract, extract_rule, independent, validate
 
@@ -25,6 +31,10 @@ class Recipe:
     @property
     def sites(self) -> int:
         return self.shape[0] * self.shape[1] * self.starts
+
+
+# Selected by the paired time and area comparison in experiment 024.
+DISCOVERY = Recipe((128, 128), 32, 'full', 'low', 'early')
 
 
 @dataclass
@@ -116,3 +126,104 @@ def evaluate_batch(
             collection.archive.setdefault(row['archive_bin'], row)
         else:
             collection.groups.append(row)
+
+
+def _save(path: Path, params: np.ndarray, seed: int, found: Collection) -> None:
+    """Keep metadata readable and all accepted crops replayable without pickle."""
+    states = {}
+    records: dict[str, list[dict]] = {}
+    archive = {}
+    for kind, rows in (('individuals', found.individuals), ('groups', found.groups)):
+        records[kind] = []
+        for i, row in enumerate(rows):
+            key = f'{kind}_{i}'
+            record = dict(row, id=key)
+            states[key] = record.pop('state')
+            records[kind].append(record)
+            if found.archive.get(row['archive_bin']) is row:
+                archive[row['archive_bin']] = key
+    metadata = dict(recipe=asdict(DISCOVERY), seed=seed, rules=params.tolist(),
+                    proposals=found.proposals, oversize=found.oversize, events=found.events,
+                    archive=archive, **records)
+    manifest = json.dumps(metadata, allow_nan=False, indent=2)
+    path.mkdir(parents=True)
+    np.savez_compressed(path / 'states.npz', **states)
+    (path / 'discovery.json').write_text(manifest + '\n')
+
+
+def discover(
+    params: ArrayLike,
+    seed: int,
+    *,
+    batch_size: int = 4,
+    workers: int = 0,
+    scratch: Path | None = None,
+    output: str | Path | None = None,
+) -> Collection:
+    """Search single-channel v1 rules with the frozen discovery recipe.
+
+    Supply an ordered array of raw (m, s) pairs. The seed and row index select
+    the random starts. Batching preserves source IDs. Each accepted record
+    retains its float32 source crop in 'state' and its late replay measurements.
+    The first individual to reach each compactness × deformation bin wins.
+    Groups remain available for inspection outside the archive.
+
+    Set workers to a positive count to parallelize extraction with a spawn
+    pool and shared files in scratch. If supplied, output must be a new directory.
+    """
+    rules = np.asarray(params, dtype=np.float32)
+    if rules.ndim != 2 or rules.shape[1] != 2 or not len(rules):
+        raise ValueError('Expected a nonempty array of (m, s) pairs')
+    if not np.isfinite(rules).all() or (rules[:, 1] <= 0).any():
+        raise ValueError('Rules must be finite with positive growth widths')
+    if not isinstance(seed, (int, np.integer)) or not 0 <= seed < 2**31:
+        raise ValueError('Expected an integer seed in [0, 2**31)')
+    if batch_size < 1 or workers < 0:
+        raise ValueError('Use a positive batch size and a nonnegative worker count')
+    if output is not None:
+        output = Path(output)
+        if output.exists():
+            raise FileExistsError(f'Output directory already exists at {output}')
+    seed = int(seed)
+    found = Collection()
+    manager = ProcessPoolExecutor(workers, mp_context=mp.get_context('spawn')) if workers else nullcontext()
+    with manager as pool:
+        for start in range(0, len(rules), batch_size):
+            indices = np.arange(start, min(start + batch_size, len(rules)))
+            evaluate_batch(DISCOVERY, rules, indices, seed, found, pool=pool, scratch=scratch,
+                           replay_batch=min(4, len(indices)))
+    if output is not None:
+        _save(output, rules, seed, found)
+    return found
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--rule', nargs=2, type=float, metavar=('M', 'S'), action='append')
+    source.add_argument('--rules', type=Path, help='CSV with m and s columns')
+    parser.add_argument('--seed', type=int, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--batch-size', type=int, default=4)
+    parser.add_argument('--workers', type=int, default=0)
+    parser.add_argument('--scratch', type=Path)
+    args = parser.parse_args()
+    try:
+        rules = args.rule
+        if args.rules:
+            with args.rules.open(newline='') as source_file:
+                rules = [(row['m'], row['s']) for row in csv.DictReader(source_file)]
+    except KeyError as error:
+        parser.error(f'Missing column {error}')
+    except OSError as error:
+        parser.error(str(error))
+    try:
+        found = discover(rules, args.seed, batch_size=args.batch_size, workers=args.workers,
+                         scratch=args.scratch, output=args.output)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    print(f'{len(found.individuals)} individuals, {len(found.groups)} groups, {len(found.archive)} occupied bins')
+
+
+if __name__ == '__main__':
+    main()

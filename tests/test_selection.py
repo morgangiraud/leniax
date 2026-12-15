@@ -63,3 +63,13 @@ def test_decision_preserves_lineage_and_prefers_fresh_rules_inside_tolerance():
     rows = [score('track', 20., 14, 20.), score('track', 18.8, 17, 10.), score('four', 23., 18, 5.),
             score('track', 19.2, 15, 30.), winner]
     assert report_selection.choose(rows) is winner
+
+
+def test_installed_recipe_matches_selection_on_all_five_seeds():
+    from leniax.organism_search import DISCOVERY
+
+    runs = report_selection.read_runs(selection.PANEL / 'runs.csv')
+    summary = report_selection.summarize(runs)
+    assert len(runs) == 80 and len(summary) == 16
+    assert report_selection.choose(summary)['id'] == selection.identifier(DISCOVERY)
+    assert DISCOVERY == selection.Recipe((128, 128), 32, 'full', 'low', 'early')

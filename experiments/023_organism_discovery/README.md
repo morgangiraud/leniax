@@ -1,6 +1,6 @@
 # Organism discovery across world sizes
 
-**For the next search, start with 32 × 128² and full-field Perlin noise spaced at 2R.** This recovered the most successful rules and the most behavior cells on fresh rules. For studying different organisms that emerge together, use one 1024 × 512 field at 2R.
+**The screen favored 32 × 128² with full-field Perlin noise spaced at 2R.** This recovered the most successful rules and the most behavior cells on fresh rules. The [follow-up selection](../024_discovery_selection/README.md) sets the gain schedule and tracking horizon for the frozen pipeline. For studying different organisms that emerge together, use one 1024 × 512 field at 2R.
 
 All 40 settings ran on three seeds each, totaling 61,440 rule evaluations and 660,480 source worlds. The table shows the coverage leader for each layout and the small-world pilot control. Entries are per-seed means across 512 rules, of which 256 are fresh. A shared cell measures behavior on a fixed evaluation grid. Several organisms can occupy the same cell.
 

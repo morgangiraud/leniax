@@ -19,6 +19,7 @@ from . import runner as leniax_runner
 from . import helpers as leniax_helpers
 from . import kernels as leniax_kernels
 from . import initializations as leniax_init
+from .behavior import MOTION, build_motion_replay
 from .constant import NB_STATS_STEPS
 from .lenia import LeniaIndividual
 from .statistics import build_compute_stats_fn
@@ -112,30 +113,27 @@ def build_eval_lenia_config_mem_optimized_fn(
     world = qd_config['world_params']
     render = qd_config['render_params']
     slug = world.get('get_state_fn_slug', 'v1')
+    names = _descriptor_names(qd_config)
+    descriptors = tuple(name for name in names if name not in MOTION)
+    motion = tuple(name for name in names if name in MOTION)
     with jax.default_device(devices[0]):
         K, mapping = leniax_kernels.get_kernels_and_mapping(
             qd_config['kernels_params'], render['world_size'], world['nb_channels'], world['R'], fft
         )
-        compute_stats = build_compute_stats_fn(world, render)
+        compute_stats = build_compute_stats_fn(world, render, descriptors=descriptors)
     kernels = {device: jax.device_put(K, device) for device in devices}
     update = leniax_helpers.build_update_fn(K.shape, mapping, slug, world.get('weighted_average', True), fft)
     deterministic = (leniax_core.get_state, leniax_core.get_state_v2, leniax_core.get_state_simple)
     independent = leniax_core.register[slug] in deterministic
+    if motion and (not independent or len(render['world_size']) != 2):
+        raise ValueError('Motion descriptors require deterministic 2D Lenia updates')
+    replay = build_motion_replay(update, world['R']) if motion else None
     use_stages = staged and independent
-    descriptors = _descriptor_names(qd_config)
-    required = ('mass', 'channel_mass', 'mass_volume', *descriptors)
-
-    def search_stats(*args, dt):
-        # Returning only the stopping rules' inputs and requested descriptors lets
-        # XLA eliminate unused reductions and histories from the scan.
-        stats, shift, center, angle = compute_stats(*args, dt=dt)
-        return {name: stats[name] for name in required}, shift, center, angle
-
     run_one = leniax_runner.build_run_until_failure(update, compute_stats, steps, descriptors)
 
     def batch_scores(key, batch, length):
         stats, _ = leniax_runner.run_scan_mem_optimized(
-            key, *batch, length, world['R'], update, search_stats if use_stages else compute_stats
+            key, *batch, length, world['R'], update, compute_stats
         )
         return _window_means(stats['N'], {name: stats[name] for name in descriptors})
 
@@ -157,7 +155,11 @@ def build_eval_lenia_config_mem_optimized_fn(
             scores = _screen_and_replay(simulate, inputs, steps, screening_steps)
         else:
             scores = simulate(inputs, steps)
-        _apply_scores(chunk, scores, fitness_coef)
+        temporal = {}
+        if replay is not None:
+            measured = jax.device_get(replay(*inputs, scores['N']))
+            temporal = {name: measured[name] for name in motion}
+        _apply_scores(chunk, scores, fitness_coef, temporal)
         for ind in chunk:
             if fft is not True or 'fft' in ind.qd_config['algo']:
                 ind.qd_config['algo']['fft'] = fft
@@ -223,6 +225,22 @@ def _screen_and_replay(simulate: Callable, inputs: Tuple, steps: int, cutoff: in
 
 def _descriptor_names(config: Dict) -> Tuple[str, ...]:
     return tuple(key.removeprefix('behaviours.') for key in config.get('phenotype', []) if key.startswith('behaviours.'))
+
+
+def _archive_features(config: Dict) -> list[float]:
+    """Optionally scale the requested features before sending them to a unit grid."""
+    features = [leniax_utils.get_param(config, key) for key in config['phenotype']]
+    grid = config.get('grid', {})
+    bounds = grid.get('signal_bounds')
+    if bounds is None:
+        return features
+    if not np.array_equal(grid.get('features_domain'), [[0, 1]] * len(features)):
+        raise ValueError('signal_bounds requires a [0, 1] grid domain on every axis')
+    if len(bounds) != len(features) or any(not math.isfinite(hi - lo) or not lo < hi for lo, hi in bounds):
+        raise ValueError('Expected one increasing signal range per archive dimension')
+    if not all(map(math.isfinite, features)):
+        raise ValueError('Cannot normalize nonfinite archive features')
+    return [min(1., max(0., (x - lo) / (hi - lo))) for x, (lo, hi) in zip(features, bounds)]
 
 
 @jax.jit
@@ -384,7 +402,7 @@ def update_individuals(
     return _apply_scores(inds, _summarize(stats, descriptors), fitness_coef)
 
 
-def _apply_scores(inds: List[LeniaIndividual], scores: Dict, fitness_coef: float) -> List[LeniaIndividual]:
+def _apply_scores(inds: List[LeniaIndividual], scores: Dict, fitness_coef: float, temporal: Dict | None = None) -> List[LeniaIndividual]:
     counts = scores['N']
     for i, ind in enumerate(inds):
         end = int(counts[i].max())
@@ -398,7 +416,9 @@ def _apply_scores(inds: List[LeniaIndividual], scores: Dict, fitness_coef: float
             config['behaviours'] = {
                 name: float(values[i, winners[0]]) for name, values in scores.items() if name != 'N'
             }
-            ind.features = [leniax_utils.get_param(config, key) for key in ind.qd_config['phenotype']]
+            if temporal:
+                config['behaviours'].update({name: float(values[i]) for name, values in temporal.items()})
+            ind.features = _archive_features(config)
 
     return inds
 

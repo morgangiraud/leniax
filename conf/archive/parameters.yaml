@@ -1,0 +1,5 @@
+# @package _global_
+# Original parameter map for config_qd_cmame_v2.
+phenotype: [kernels_params.k.0.m, kernels_params.k.0.s]
+grid:
+  features_domain: [[0.1, 0.5], [0, 0.1]]

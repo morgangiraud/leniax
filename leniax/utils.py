@@ -16,6 +16,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from typing import Tuple, List, Dict, Any
 from omegaconf import DictConfig, OmegaConf
 
+from .behavior import signal_bounds
 from .constant import NB_STATS_STEPS, EPSILON
 
 cdir = os.path.dirname(os.path.realpath(__file__))
@@ -85,6 +86,16 @@ def get_container(omegaConf: DictConfig, main_path: str) -> Dict:
     if 'version' not in config or config['version'] == 1:
         # we are dealing with a V1 config
         config = update_config_v1_v2(config)
+
+    grid = config.get('grid', {})
+    if grid.get('signal_bounds') == 'auto':
+        # Resolve after Hydra overrides so saved archives contain actual ranges.
+        # A custom non-unit domain already specifies the raw coordinates.
+        axes = config['phenotype']
+        if grid['features_domain'] == [[0, 1]] * len(axes):
+            grid['signal_bounds'] = [signal_bounds(axis, n) for axis, n in zip(axes, grid['shape'], strict=True)]
+        else:
+            del grid['signal_bounds']
 
     return config
 

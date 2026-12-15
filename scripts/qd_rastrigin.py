@@ -14,6 +14,7 @@ CONFIG_PATH = str(Path(__file__).resolve().parents[1] / 'conf')
 @hydra.main(version_base='1.1', config_path=CONFIG_PATH, config_name='config_qd_cmame')
 def run(cfg: DictConfig) -> None:
     config = utils.get_container(cfg, CONFIG_PATH)
+    config['grid'].pop('signal_bounds', None)
     config['grid']['features_domain'] = [[-4, 4], [-4, 4]]
     key = utils.seed_everything(config['run_params']['seed'])
     domain = (-65, 0)

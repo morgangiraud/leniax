@@ -65,7 +65,10 @@ Then use your favorite browser to access the localhost URL of the `docs/_build/h
 
 Both searches use the same Lenia evaluator and archive. Each behavior bin keeps
 the solution with the highest fitness. On ties, the first winner stays in the bin.
-The optimizers use NumPy and SciPy from the standard Leniax environment.
+All five presets use [open-ended discovery](#behavioral-signals) by default.
+The archive separates patterns by spatial compactness and how much they change
+after accounting for translation. The optimizers use NumPy and SciPy from the
+standard Leniax environment.
 
 | Command | How it generates candidates |
 | --- | --- |
@@ -130,12 +133,16 @@ density × volume grids. Each uses 64 × 64 bins. The original search coverage
 depends on the selected axes and bounds. A filled bin can contain a visually
 similar creature to its neighbors. The preview strip shows examples ordered by speed.
 
+- **Project clips** onto any pair of available measures. Use **Next in bin**
+  to see examples that overlap, then **Search grid** to return to the
+  original archive. Projections count only clips with both measurements.
 - **Browse** the overview, sort by speed, volume, density, lifetime or visible
   change, or pick a bin on the behavior map. Visible change is the mean
   absolute pixel difference across consecutive samples.
 - **Inspect** with Mono, Density and Full field to see the 8-bit values in
   world coordinates. Multi-channel displays take the maximum across channels.
-  Statistics always use the original floating-point simulation.
+  Density, volume and centroid speed use the floating-point replay.
+  **Clip estimates** use sampled 8-bit frames.
 - **Compose** with Follow, Relief or Trails. Drag to reframe, zoom with + and −,
   and scrub to select a frame. Export a 2048 px PNG with a solid or transparent
   background, a 384 px GIF, or a 1024 px WebM in a browser with WebCodecs.
@@ -172,6 +179,58 @@ include shorter runs, `--limit` for a smaller preview, and `--batch-size` to
 control replay memory. The adjacent `.atlas-cache` contains regenerable
 grayscale data. `--refresh` bypasses it. Recoloring and exporting run entirely
 in the browser. Set `other.atlas=false` on a search to save only its numerical results.
+
+#### Behavioral signals
+
+**Open-ended discovery** uses compactness × deformation. In the
+[base CMA-ME study](experiments/022_behavioral_signals/README.md), this pair
+found a mix of moving and changing patterns. On the one seed shared with
+density × volume at 131,072 candidates, it found 225 coherent movers versus
+117 and covered 90 shared evaluation cells versus 98. Larger comparisons
+across rule families and optimizers remain open.
+
+Choose the archive independently of the algorithm and rule preset.
+
+| Hydra option | Archive axes | When to use it |
+| --- | --- | --- |
+| `archive=discovery` (default) | Compactness × deformation | Explore spatial organization and change together. |
+| `archive=coverage` | Density × volume | Explore intensity and size, or skip the motion replay. |
+| `archive=locomotion` | Compactness × coherent speed | Look for patterns that translate together. |
+| `archive=legacy` | Density × centroid speed | Reproduce the previous base, `with_T`, `behaviours` and `3c6k` axes. |
+| `archive=parameters` | First kernel's growth parameters m × s | Reproduce the previous `v2` grid. |
+
+```sh
+bash scripts/search.sh cpu both base archive=coverage
+uv run python examples/qd_cmame.py archive=locomotion algo.budget=128
+uv run python examples/qd_map_elites.py -cn config_qd_cmame_v2 archive=parameters
+```
+
+For a custom pair, pass `'phenotype=[behaviours.mass_density,behaviours.compactness]'`.
+The three new modes use `grid.signal_bounds=auto` to scale both axes to [0, 1].
+Leniax saves the resolved bounds in the archive. To use native units, set
+`grid.signal_bounds=null` and supply `grid.features_domain`. A non-unit domain
+also disables automatic scaling. Previously saved grids keep their coordinates.
+
+| Measure after `behaviours.` | Interpretation |
+| --- | --- |
+| `compactness` | Effective area relative to spatial spread. A small filled disk scores close to one. Long bands and separated bodies score lower. |
+| `anisotropy` | Contrast between the main spatial variances. Values near one indicate a strong preferred axis. |
+| `coherent_speed` | Best common translation in kernel radii per unit of time, when the match is strong. |
+| `deformation` | One minus the peak correlation after translation. Rotation, shape change and inconsistent movement can all increase it. |
+| `motion_confidence` | Peak normalized correlation. This is complementary to deformation. |
+
+Shape measures use periodic 2D coordinates. Search sums channels before
+measuring each valid frame and averages the last 128. Atlas estimates use
+the displayed maximum across channels. Temporal measures replay the first
+longest-lived start with a deterministic 2D update. The default comparison
+uses pairs 32 steps apart, sampled every four steps. Short or uniform clips
+can have no usable pair. A correlation at or below 0.8 leaves speed unknown.
+The atlas shows a dash for missing measurements. Automatic scaling reserves
+the first bin for missing motion (−1). A measured zero goes in the next bin.
+For very short runs or custom stochastic updates, use `archive=coverage`.
+
+Fitness and stopping rules are unchanged. The [failed measurements README](experiments/failed_measurements/README.md)
+records the six retired statistics, the evidence and migration options.
 
 #### Scaling a search on one machine
 

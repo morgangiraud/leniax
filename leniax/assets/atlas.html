@@ -31,6 +31,11 @@
 <button id="star" aria-pressed="false">☆ Shortlist</button>
 </div>
 <dl id="details"></dl>
+<details id="estimates">
+<summary>Clip estimates</summary>
+<dl id="signals"></dl>
+<aside>Based on sampled 8-bit frames. Coherent speed requires motion confidence above 0.8. A dash marks an unavailable estimate.</aside>
+</details>
 <fieldset><legend>Palette</legend><div id="palettes"></div></fieldset>
 <fieldset><legend>Rendering</legend><div class="row" id="styles"><button>Density</button><button>Relief</button><button>Trails</button></div></fieldset>
 <aside id="info"></aside>
@@ -52,7 +57,7 @@
 <div class="bar">
 <h2>Specimens <span class="mini" id="total"></span></h2>
 <div class="flex">
-<select id="sort" aria-label="Sort clips"><option value="overview">Overview</option><option value="change">Most change</option><option value="mass_speed">Speed ↓</option><option value="mass_volume">Volume ↓</option>
+<select id="sort" aria-label="Sort clips"><option value="overview">Overview</option><option value="change">Most change</option><option value="mass_speed">Centroid speed ↓</option><option value="mass_volume">Volume ↓</option>
 <option value="mass_density">Density ↓</option><option value="fitness">Lifetime ↓</option><option value="id">Archive ID</option></select>
 <button id="filter" aria-pressed="false" disabled>★ Only</button>
 <button id="save" disabled title="Download selected rules and starting keys as an archive">Export shortlist (0)</button>
@@ -69,11 +74,19 @@
 <div class="maplayout">
 <canvas id="map" width="680" height="680" role="img" aria-label="All bins colored by surviving steps. Choose a bin by clicking, or use its archive ID."></canvas>
 <div id="mapinfo">
+<div id="mode" class="row">
+<button id="archive" aria-pressed="true">Search grid</button>
+<button id="project" aria-pressed="false">Project clips</button>
+</div>
+<div id="projection" class="flex" hidden>
+<label>Horizontal<select id="xAxis"></select></label>
+<label>Vertical<select id="yAxis"></select></label>
+</div>
 <div id="axes"></div>
 <div class="key"></div>
 <div class="bar mini" id="keylabels"><span>0 steps</span><span id="max"></span></div>
-<aside>Empty bins are gray. Dots mark available clips. The orange outline marks the selected bin.</aside>
-<p id="bin" aria-live="polite"></p>
+<aside id="mapNote"></aside>
+<div class="flex"><p id="bin" aria-live="polite"></p><button id="cycle" hidden>Next in bin</button></div>
 <div class="flex"><label for="mapId">Archive ID</label><input type="number" id="mapId" min="1" step="1" required><button id="lookup">Locate</button><button id="view">View clip</button></div>
 <aside id="hint"></aside>
 </div>

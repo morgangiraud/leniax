@@ -1,0 +1,6 @@
+experiment,seed,budget,horizon,occupied,survivors,common_cells,final_quarter,verified,movers,stationary,uncertain,multipart,motion_bin_changes,persistent_4096,regenerated,replay_device
+E1,4,262144,1024,2846,644,125,7,644,158,377,109,228,0,437,187,gpu
+E1,7,262144,1024,2860,630,124,11,630,156,376,98,209,0,413,176,gpu
+E4,5,262144,1024,580,457,75,2,457,353,60,44,159,0,384,186,gpu
+E4,8,262144,1024,560,444,71,3,444,341,60,43,159,0,370,158,gpu
+E6,6,262144,1024,3096,754,115,9,754,266,186,302,317,0,498,262,gpu

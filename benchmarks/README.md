@@ -28,6 +28,9 @@ uv run python -m benchmarks.search --workers 16 --repetitions 5 --compare staged
 - Select `--algorithm cma_me` (default) or `--algorithm map_elites`. Generate
   a baseline for each. Reports from the original four-emitter benchmark without
   an algorithm field are interpreted as CMA-ME.
+- The default `--archive discovery` includes the extra replay for deformation.
+  Use `--archive legacy` when comparing against earlier density × speed reports.
+  The other options are `coverage` and `locomotion`.
 - `--batch-size` counts the total candidates per generation. To repeat a
   historical CMA-ME workload, multiply its per-emitter size by four. Use
   `--batch-size 16` to reproduce the original default.

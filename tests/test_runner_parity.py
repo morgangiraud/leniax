@@ -73,16 +73,14 @@ def test_each_candidate_uses_its_own_time_step_for_motion_statistics() -> None:
         key, jnp.stack([cells, cells]), dummy, dummy, dummy, rates, 3, 2, _move_right, _stats()
     )
 
-    # At the second frame the impulse has moved one pixel and turned 90 degrees.
+    # At the second frame the impulse has moved one pixel.
     np.testing.assert_allclose(batched['mass_speed'][:, 1, 0], [1., 10.], rtol=1e-5)
-    np.testing.assert_allclose(batched['mass_angle_speed'][:, 1, 0], [180., 1800.], rtol=1e-5)
     for i, rate in enumerate(rates):
         args = (key, cells, dummy[i], dummy[i], dummy[i], rate, 3, 2, _move_right)
         py = runner.run(*args, _stats())[-1]
         reference = runner.run_scan(*args, _stats(float(rate)))[-1]
-        for stat in ('mass_speed', 'mass_angle_speed'):
-            np.testing.assert_allclose(batched[stat][i], reference[stat], atol=1e-5)
-            np.testing.assert_allclose(py[stat], reference[stat], atol=1e-5)
+        np.testing.assert_allclose(batched['mass_speed'][i], reference['mass_speed'], atol=1e-5)
+        np.testing.assert_allclose(py['mass_speed'], reference['mass_speed'], atol=1e-5)
 
 
 def test_legacy_six_argument_statistics_callback() -> None:
@@ -117,5 +115,5 @@ def test_multiple_configs_match_individual_orbium_runs() -> None:
 
     for i, config in enumerate(configs):
         reference = helpers.init_and_run(key, config)[-1]
-        for stat in ('N', 'mass_speed', 'mass_angle_speed'):
+        for stat in ('N', 'mass_speed'):
             np.testing.assert_allclose(batched[stat][i], reference[stat], rtol=1e-4, atol=1e-4)

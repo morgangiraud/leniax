@@ -61,6 +61,23 @@ Then use your favorite browser to access the localhost URL of the `docs/_build/h
 
 ## Search and training
 
+### Finding multiple organisms in one world
+
+[Experiment 023](experiments/023_organism_discovery/README.md) follows separate
+regions through contact, crops their floating-point states and validates them
+in isolation. One source can yield several independent discoveries. The screen
+compares four world layouts and ten initialization recipes at equal source area.
+To try two rules on CPU, run
+
+```sh
+JAX_PLATFORMS=cpu uv run python -m tools.search_organisms --trial 128x128-pilot-native-501 \
+  --per-cohort 1 --batch 1 --workers 2 --output outputs/organism-cpu-smoke
+```
+
+Each trial saves replayable crops, lineages and a passive compactness ×
+deformation archive. The experiment has a separate output format and leaves
+optimizer feedback unchanged.
+
 ### CMA-ME and MAP-Elites search
 
 Both searches use the same Lenia evaluator and archive. Each behavior bin keeps

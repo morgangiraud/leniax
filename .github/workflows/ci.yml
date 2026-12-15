@@ -8,9 +8,6 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.11", "3.12"]
     env:
       JAX_PLATFORMS: cpu
       MPLBACKEND: Agg
@@ -18,19 +15,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.12"
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - run: uv sync --locked --python ${{ matrix.python }}
-      - run: uv run --no-sync make lint test
-      - if: matrix.python == '3.12'
+      - run: uv sync --locked --python 3.12
+      - name: Install FFmpeg for the video examples
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          uv run --no-sync make typecheck test-examples
+      - run: uv run --no-sync make ci
       - name: Smoke-test wheel and source distribution outside the checkout
-        if: matrix.python == '3.12'
         run: |
           work=$(mktemp -d)
           uv build --out-dir "$work/dist"
@@ -38,9 +33,12 @@ jobs:
           cd "$work"
           uv pip install --python "$venv_python" --no-deps --reinstall-package leniax dist/*.whl
           uv pip check --python "$venv_python"
-          "$venv_python" -I -m leniax.organism_search --rule 0.6 0.00001 --seed 7 --output smoke
+          "$venv_python" -I -m leniax.organism_search --rule 0.3689554 0.069171744 --seed 601 --output smoke
           "$venv_python" -I -m leniax.atlas smoke
-          test -s smoke/discovery.json && test -s smoke/states.npz && test -s smoke/clips.npz && test -s smoke/index.html
+          for file in discovery.json states.npz clips.npz atlas.html index.html; do
+            test -s "smoke/$file"
+          done
+          "$venv_python" -I -c 'import json; assert json.load(open("smoke/discovery.json"))["archive"]'
           tar -xzf dist/*.tar.gz
           cd leniax-*/
           "$venv_python" -c 'from tools.select_organisms import panel; panel()'

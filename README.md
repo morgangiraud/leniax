@@ -4,6 +4,8 @@ Leniax uses JAX to simulate [Lenia](https://chakazul.github.io/lenia.html),
 search for creatures and explore their behavior in a browser. It also supports
 differentiable simulations and gradient-based training.
 
+See the [0.4.0 release notes](CHANGELOG.md) for the new search format and upgrade instructions.
+
 ## Quick start
 
 Use a terminal with Git, Bash, Make and [uv](https://docs.astral.sh/uv/getting-started/installation/).
@@ -33,7 +35,7 @@ See [larger searches](#cma-me-and-map-elites-search) for full runs and
 
 ## Development installation
 
-For the library and test tools, use Python 3.11 or 3.12 from the repository root.
+Leniax requires Python 3.12. Run these commands from the repository root.
 
 ```sh
 uv sync --locked --python 3.12
@@ -350,7 +352,7 @@ To cite this repository:
   author = {Morgan Giraud},
   title = {{Leniax}: efficient and differentiable Lenia simulator},
   url = {http://github.com/morgangiraud/leniax},
-  version = {0.2.1},
+  version = {0.4.0},
   year = {2022},
 }
 ```

@@ -31,7 +31,7 @@ bash scripts/search.sh cpu both base algo.budget=8 algo.batch_size=4 run_params.
 
 ## Development and tests
 
-The CPU environment supports Python 3.11 and 3.12. Run these commands from
+Leniax requires Python 3.12 for CPU and GPU installations. Run these commands from
 the checkout for the development tools and unit tests.
 
 ```sh
@@ -42,7 +42,7 @@ uv run --no-sync make test
 For the complete example suite, first install the FFmpeg executable using your system package manager. The default JAX environment includes the training examples and both CMA-ME and MAP-Elites search.
 
 ```sh
-uv sync --locked
+uv sync --locked --python 3.12
 uv run --no-sync make ci
 ```
 

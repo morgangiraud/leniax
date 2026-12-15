@@ -2,7 +2,7 @@ include examples/*.py examples/*.png
 include scripts/search.sh scripts/qd_rastrigin.py
 include tools/*.py
 include tests/examples.sh tests/fixtures/*.yaml tests/fixtures/*.p
-include makefile uv.lock
+include makefile uv.lock CHANGELOG.md
 include docs/installation.md
 
 recursive-include conf *.yaml

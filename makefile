@@ -2,7 +2,7 @@
 all: test
 
 install:
-	uv sync --locked
+	uv sync --locked --python 3.12
 
 DEVICE ?= cpu
 ALGORITHM ?= both

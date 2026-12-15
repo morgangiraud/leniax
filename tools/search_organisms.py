@@ -221,6 +221,22 @@ def link_snapshots(rows, events):
                 track['parents'] = merged.get((row['rule'], row['start'], track['id']), ())
 
 
+def same_step_counts(individuals):
+    """Lower bounds from representatives sampled simultaneously in one source."""
+    frames = defaultdict(set)
+    for row in individuals:
+        frames[row['rule'], row['start'], row['step']].add(row['cell'])
+    different, nonadjacent = set(), set()
+    for (rule, start, _), cells in frames.items():
+        if len(cells) < 2:
+            continue
+        different.add((rule, start))
+        coords = np.array([c.split('-') for c in cells], dtype=int)
+        if np.any(np.ptp(coords, axis=0) >= 2):
+            nonadjacent.add((rule, start))
+    return dict(same_step_worlds=len(different), nonadjacent_worlds=len(nonadjacent))
+
+
 def summarize(rows, audit):
     standard = [r for r in rows if 'standard' in r['tracks']]
     confirmed = [r for r in standard if independent(r, 'standard')]
@@ -242,6 +258,7 @@ def summarize(rows, audit):
                    stationary=sum(r['coherent_speed'] == 0 for r in confirmed),
                    moving=sum((r['coherent_speed'] or 0) > 0 for r in confirmed),
                    multipart=sum(r['multipart'] for r in confirmed), multi_cell_worlds=sum(len(s) > 1 for s in worlds.values()))
+    metrics.update(same_step_counts(confirmed))
     for cohort, offset in (('archived', 0), ('fresh', 256)):
         subset = [r for r in confirmed if offset <= r['rule'] < offset + 256]
         metrics[f'{cohort}_cells'] = len({r['cell'] for r in subset})

@@ -24,7 +24,7 @@ METRICS = (
     "archived_successful_rules", "fresh_successful_rules", "audited_rules", "audit_cells",
     "audit_extra", "snapshot_cells", "four_cells", "dense_cells", "audit_pairs", "dense_pairs", "extra_pairs",
     "missed_pairs", "archive_cells", "archive_bins_64", "changed", "same_cell_coverage", "multi_worlds",
-    "large", "faint_confirmed", "seconds",
+    "large", "faint_confirmed", "same_step_worlds", "nonadjacent_worlds", "seconds",
 )
 
 
@@ -118,7 +118,7 @@ def plot(rows, path):
         y = recipes.index((row["initializer"], row["spacing_R"]))
         value = row["mean_cells"]
         fill = "#f2f3f5" if value is None else palette(value / peak)
-        color = "#65717e" if value is None else ("white" if value / peak > .58 else ink)
+        color = "#65717e" if value is None else ("white" if value / peak > .62 else "#081e2e")
         title = f"{row['complete_seeds']}/{len(seeds)} complete" if value is None else f"{value:.1f}"
         counts = [row[f"cells_{seed}"] for seed in seeds]
         detail = "    ".join("–" if count is None else str(count) for count in counts)
@@ -126,7 +126,12 @@ def plot(rows, path):
         ax.text(x + .5, y + .34, title, ha="center", va="center", fontsize=12 if value is None else 15, weight="bold", color=color)
         ax.text(x + .5, y + .73, detail, ha="center", va="center", fontsize=11, color=color)
     complete = sum(r["status"] == "complete" for r in rows)
-    fig.text(.025, .055, f"{complete} of {len(rows)} settings complete. Gray entries lack a full panel and are unranked.", fontsize=11, color=ink)
+    progress = f"{complete} of {len(rows)} settings complete."
+    if complete < len(rows):
+        progress += " Gray entries lack a full panel and are unranked."
+    else:
+        progress += " Each cell is credited once even if several organisms reach it."
+    fig.text(.025, .055, progress, fontsize=11, color=ink)
     fig.text(.025, .026, "Each seed covers 512 rules at 524,288 source sites per rule. R = 13 pixels. Darker tiles mean more cells.", fontsize=10, color=ink)
     fig.savefig(path, dpi=160)
 

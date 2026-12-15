@@ -95,7 +95,7 @@ def test_replay_and_archive_retain_distinct_records_but_count_one_visit(tmp_path
     monkeypatch.setattr(discovery, 'replay', fake_replay)
     x = np.zeros((1, 128, 128), np.float32)
     x[0, 28:34, 28:34] = .734527
-    rows = [dict(id=i, rule=0, start=i, side=128, faint=False, tracks={'standard': dict(id=i, parents=())}, state=x.copy()) for i in range(5)]
+    rows = [dict(id=i, rule=0, start=i, step=16, side=128, faint=False, tracks={'standard': dict(id=i, parents=())}, state=x.copy()) for i in range(5)]
     rows[2]['tracks']['standard']['parents'] = (0, 1)
     rows[3]['state'][:, 0:6, 0:6] = .6
     rows[4]['state'].fill(0)
@@ -134,3 +134,28 @@ def test_motion_bin_distinguishes_zero_from_missing():
     assert screen.archive_bin(dict(compactness=1.05, deformation=None)) == '15-0'
     assert screen.archive_bin(dict(compactness=1.05, deformation=0.)) == '15-1'
     assert screen.archive_bin(dict(compactness=.0, deformation=1.)) == '0-15'
+
+
+def test_same_step_counts_cannot_combine_different_times_or_repeat_a_world():
+    rows = [dict(rule=1, step=step, start=0, cell=f'0-0-{z}-0') for step, z in [(32, 0), (48, 3)]]
+    assert screen.same_step_counts(rows) == dict(same_step_worlds=0, nonadjacent_worlds=0)
+    rows.extend([dict(rule=1, step=step, start=0, cell='0-0-1-0') for step in (32, 48)])
+    assert screen.same_step_counts(rows) == dict(same_step_worlds=1, nonadjacent_worlds=1)
+    rows.extend([dict(rule=1, step=48, start=1, cell=f'1-2-3-{x}') for x in (5, 6, 6)])
+    assert screen.same_step_counts(rows) == dict(same_step_worlds=2, nonadjacent_worlds=1)
+
+
+def test_stationarity_audit_separates_monotone_mass_from_unchanging_state():
+    import jax.numpy as jnp
+    from tools.audit_stationary import build_audit
+
+    def step(x, params):
+        return jnp.where(params[:, 0, None, None, None, None] > 0, jnp.roll(x, 1, axis=-1), x), jnp.zeros_like(x)
+
+    states = np.zeros((2, 1, 128, 128), np.float32)
+    states[:, 0, 64, 64] = 1
+    _, final, kept, monotone, delta = build_audit(step)(states, np.array([[0, 0], [1, 0]], np.float32))
+    assert all(discovery.localized(np.asarray(s)) for s in final)
+    np.testing.assert_array_equal(kept, [128, 128])
+    np.testing.assert_array_equal(monotone, kept)
+    np.testing.assert_array_equal(delta, [0, 1])

@@ -18,13 +18,14 @@ function gradient(colors) {
 }
 const tables = Object.fromEntries(Object.entries(colors).map(([name, c]) => [name, gradient(c)]));
 
-function axisLabel(key) {
-  if (key.endsWith('gf_params.0')) return 'Growth mean';
-  if (key.endsWith('gf_params.1')) return 'Growth width';
-  return key.split('.').pop().replace(/^mass_/, '').replaceAll('_', ' ');
-}
 function algorithm(name) {
-  return name === 'cma_me' ? 'CMA-ME' : 'MAP-Elites';
+  return {cma_me: 'CMA-ME', map_elites: 'MAP-Elites', discovery: 'Rule discovery'}[name] || name;
+}
+function count(n, label) {
+  return fmt(n) + ' ' + label + (n === 1 ? '' : 's');
+}
+function family(run) {
+  return run.version + ' · ' + count(run.channels, 'channel') + ' · ' + count(run.kernels, 'kernel');
 }
 
 function renderer(width) {

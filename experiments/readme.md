@@ -34,8 +34,8 @@ This introduces limitations, all configurations mush share:
 - Shape of the kernels parameters (can be padded if needed)
 - Shape of the growth functions parameters (can be padded if needed)
 
-### Search capacity
-To give an idea of the current search capacity:
+### Historical search capacity
+An early Google Colab search using whole-world heuristics yielded the following results.
 - 5 days spent running the algorithm on Google Collab
 - 500k element searched
 - 4k potential creatures (as defined by the heuristics)
@@ -48,9 +48,9 @@ If you want to contrivute to research, please create an experiments as follow:
 - Run the experiment
 - Update the `README` with your findings and make a PR.
 
-After a CMA-ME or MAP-Elites search, open `atlas.html` beside `final.json` to browse the results and export visuals.
-Keep `final.json`, `metrics.json` and `config.yaml` with the experiment to preserve the original search and replay data.
-See the [project README](../README.md) for instructions on exploring existing archives.
+After a CMA-ME or MAP-Elites search, open `atlas.html` to browse the results and export visuals.
+Keep `discovery.json`, `states.npz`, `clips.npz`, `metrics.json` and `config.yaml` together to preserve the search and replay data.
+See the [project README](../README.md#explore-the-results) for instructions and the [paired comparison](025_evolution_search/README.md) for current performance.
 
 ## Research notes
 Following is some raw and random research notes, I've gathered along the way. Organized in no particular order.

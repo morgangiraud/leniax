@@ -9,7 +9,7 @@ from leniax import runner as leniax_runner
 from leniax import statistics as leniax_stat
 from leniax import utils as leniax_utils
 from leniax.utils import get_container
-from leniax.qd import get_dynamic_args
+from leniax.initializations import prepare_batch
 from leniax.helpers import build_update_fn, init
 from leniax.lenia import LeniaIndividual
 from leniax.kernels import get_kernels_and_mapping
@@ -37,7 +37,7 @@ class TestRunner(unittest.TestCase):
             individual = LeniaIndividual(qd_config, subkey, [random.random(), random.random()])
             leniax_sols1.append(individual)
 
-        (rng_key1, dynamic_args1) = get_dynamic_args(qd_config, leniax_sols1)
+        (rng_key1, dynamic_args1) = prepare_batch(leniax_sols1)
 
         leniax_sols2 = []
         for _ in range(nb_lenia):
@@ -45,7 +45,7 @@ class TestRunner(unittest.TestCase):
             individual = LeniaIndividual(qd_config, subkey, [random.random(), random.random()])
             leniax_sols2.append(individual)
 
-        (rng_key2, dynamic_args2) = get_dynamic_args(qd_config, leniax_sols2)
+        (rng_key2, dynamic_args2) = prepare_batch(leniax_sols2)
 
         max_run_iter = qd_config['run_params']['max_run_iter']
         world_params = qd_config['world_params']

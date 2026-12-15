@@ -1,15 +1,20 @@
 include examples/*.py examples/*.png
-include scripts/search.sh
+include scripts/search.sh scripts/qd_rastrigin.py
 include tools/*.py
 include tests/examples.sh tests/fixtures/*.yaml tests/fixtures/*.p
 include makefile uv.lock
+include docs/installation.md
 
 recursive-include conf *.yaml
 
 include experiments/**/*.yaml
+include experiments/readme.md experiments/failed_measurements/README.md
 include experiments/019_neural_lenia/emoji*.png
+recursive-include experiments/021_archive_axes README.md *.png
+recursive-include experiments/022_behavioral_signals README.md *.csv *.png
 recursive-include experiments/023_organism_discovery README.md *.csv *.png *.npz
 recursive-include experiments/024_discovery_selection README.md *.csv *.png
+recursive-include experiments/025_evolution_search README.md *.csv *.png
 
 include benchmarks/*.py
 include benchmarks/README.md

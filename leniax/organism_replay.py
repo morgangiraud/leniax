@@ -95,7 +95,7 @@ def extract_rule(path, shape, index, rule, dense, schedule='track'):
     return [extract(trajectory, rule, start, dense, schedule) for start, trajectory in enumerate(frames.swapaxes(0, 1))]
 
 
-def measure(clip, final):
+def measure(clip, final, time_constant=10):
     """Score a uint8 replay clip on the shared grid and, for final clips, the archive axes."""
     cell, multipart = evaluation_cell(clip, RADIUS)
     cell = '-'.join(map(str, cell))
@@ -104,28 +104,36 @@ def measure(clip, final):
 
     from .behavior import clip_signals
 
-    signals = clip_signals(clip, 2, RADIUS, 10)
+    signals = clip_signals(clip, 2, RADIUS, time_constant)
     return dict(cell=cell, multipart=bool(multipart), archive_bin=archive_bin(signals), **signals)
 
 
-def archive_bin(signals, bins=BINS):
-    """Map compactness and deformation to a passive archive cell."""
+def archive_features(signals, bins=BINS):
+    """Normalize both search axes once for the passive and evolutionary grids."""
     from .behavior import signal_bounds
 
-    coords = []
+    features = []
     for name in ('compactness', 'deformation'):
         low, high = signal_bounds(name, bins)
         value = signals[name]
-        coord = 0 if value is None else int(bins * (value - low) / (high - low))
-        coords.append(max(0, min(bins - 1, coord)))
-    return '-'.join(map(str, coords))
+        coord = 0. if value is None else (value - low) / (high - low)
+        features.append(max(0., min(1., coord)))
+    return features
 
 
-def validate(candidates, params, batch):
+def archive_bin(signals, bins=BINS):
+    return '-'.join(str(min(bins - 1, int(x * bins))) for x in archive_features(signals, bins))
+
+
+def validate(candidates, params, batch, *, family=None, keep_clips=False):
     """Replay 1,024 steps in isolation and continue localized survivors to 4,096."""
+    if not candidates:
+        return
     import jax
     from .discovery import localized, replay
 
+    device = jax.default_device.value
+    platform = device if isinstance(device, str) else device.platform if device is not None else jax.default_backend()
     buckets = defaultdict(list)
     for row in candidates:
         buckets[row['side']].append(row)
@@ -135,12 +143,15 @@ def validate(candidates, params, batch):
             stage = [(row, row['state']) for row in rows]
             for steps, horizon in ((1024, 1024), (3072, 4096)):
                 survivors, measurements = [], []
+                # Avoid simulating dozens of padded copies of the final survivor on CPU.
+                if platform == 'cpu' and stage:
+                    size = min(size, 1 << (len(stage) - 1).bit_length())
                 for i in range(0, len(stage), size):
                     chunk = stage[i:i + size]
                     padded = chunk + [chunk[-1]] * (size - len(chunk))
                     x = np.stack([state for _, state in padded])
                     p = params[[row['rule'] for row, _ in padded]]
-                    last, clips = jax.device_get(replay(x, p, steps))
+                    last, clips = jax.device_get(replay(x, p, steps, family=family))
                     for (row, _), state, clip in zip(chunk, last, clips):
                         row['horizon'] = horizon
                         if not localized(state):
@@ -151,7 +162,11 @@ def validate(candidates, params, batch):
                             survivors.append((row, state.copy()))
                         else:
                             row['terminal_groups'] = len(find_regions(state, RADIUS))
-                        measurements.append((row, workers.submit(measure, clip.copy(), horizon == 4096)))
+                        sample = clip.copy()
+                        if keep_clips and horizon == 4096:
+                            row['clip'] = sample
+                        time_constant = 10 if family is None else float(params[row['rule'], -1])
+                        measurements.append((row, workers.submit(measure, sample, horizon == 4096, time_constant)))
                 for row, task in measurements:
                     row.update(task.result())
                 stage = survivors

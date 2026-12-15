@@ -7,10 +7,11 @@ import csv
 import json
 import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -49,19 +50,27 @@ class Collection:
     oversize: int = 0
 
 
-def _observe(recipe, params, indices, seed):
+def _observe(recipe, params, indices, seed, family=None):
     from . import discovery, environments
 
     spacing = None if recipe.initializer == 'pilot' else 2
-    worlds = environments.generate(params[indices], indices, seed, recipe.shape, recipe.starts,
-                                   recipe.initializer, spacing, schedule=recipe.schedule)
+    def channel(i):
+        # Each input channel uses its first outgoing filter's growth mean.
+        k = 0 if family is None else next(k for k, f in enumerate(family.kernels) if f['c_in'] == i)
+        return environments.generate(params[indices, 2*k:2*k+2], indices, seed ^ (i << 24),
+                                     recipe.shape, recipe.starts, recipe.initializer, spacing, schedule=recipe.schedule)
+
+    worlds = channel(0)
+    if family is not None and family.channels > 1:
+        import jax.numpy as jnp
+        worlds = jnp.concatenate([worlds] + [channel(i) for i in range(1, family.channels)], axis=2)
     if recipe.extraction == 'four':
         # Transfer four frames only. No host-side trajectory is needed for this control.
-        _, frames = discovery.observe(worlds, params[indices], 512, 64)
+        _, frames = discovery.observe(worlds, params[indices], 512, 64, family=family)
         return frames[np.array([0, 1, 3, 7])]
     if recipe.extraction not in ('early', 'track'):
         raise ValueError('Expected early, track or four')
-    return discovery.observe(worlds, params[indices], 256 if recipe.extraction == 'early' else 512, 16)[1]
+    return discovery.observe(worlds, params[indices], 256 if recipe.extraction == 'early' else 512, 16, family=family)[1]
 
 
 def _extract(frames, indices, schedule, pool, scratch):
@@ -93,6 +102,8 @@ def evaluate_batch(
     pool: ProcessPoolExecutor | None = None,
     scratch: Path | None = None,
     replay_batch: int = 4,
+    family=None,
+    keep_clips: bool = False,
 ) -> None:
     """Insert every confirmed individual from selected rule IDs into a shared collection.
 
@@ -101,26 +112,27 @@ def evaluate_batch(
     """
     params = np.asarray(params, dtype=np.float32)
     indices = np.asarray(indices)
-    if params.ndim != 2 or params.shape[1] != 2:
+    width = 2 if family is None else 3 * len(family.kernels) + 1
+    if params.ndim != 2 or params.shape[1] != width:
         raise ValueError('Expected an array of (m, s) pairs')
     if (indices.ndim != 1 or not indices.size or indices.dtype.kind not in 'iu'
             or np.any(indices < 0) or np.any(indices >= len(params))):
         raise ValueError('Expected one or more valid integer rule indices')
     if replay_batch < 1:
         raise ValueError('Replay batch size must be positive')
-    frames = _observe(recipe, params, indices, seed)
+    frames = _observe(recipe, params, indices, seed, family)
     candidates = []
     for proposals, events, info in _extract(frames, indices, recipe.extraction, pool, scratch):
         candidates.extend(proposals)
         collection.events.extend(dict(seed=seed, **event) for event in events)
         collection.oversize += info['oversize']
     collection.proposals += len(candidates)
-    validate(candidates, params, replay_batch)
+    validate(candidates, params, replay_batch, family=family, keep_clips=keep_clips)
     for row in candidates:
         if row['status'] != 'confirmed':
             continue
         row['seed'] = seed
-        row['m'], row['s'] = map(float, params[row['rule']])
+        row['m'], row['s'] = map(float, params[row['rule'], :2])
         if independent(row, 'standard'):
             collection.individuals.append(row)
             collection.archive.setdefault(row['archive_bin'], row)
@@ -128,27 +140,53 @@ def evaluate_batch(
             collection.groups.append(row)
 
 
-def _save(path: Path, params: np.ndarray, seed: int, found: Collection) -> None:
-    """Keep metadata readable and all accepted crops replayable without pickle."""
-    states = {}
-    records: dict[str, list[dict]] = {}
-    archive = {}
-    for kind, rows in (('individuals', found.individuals), ('groups', found.groups)):
-        records[kind] = []
-        for i, row in enumerate(rows):
-            key = f'{kind}_{i}'
-            record = dict(row, id=key)
-            states[key] = record.pop('state')
-            records[kind].append(record)
-            if found.archive.get(row['archive_bin']) is row:
-                archive[row['archive_bin']] = key
-    metadata = dict(recipe=asdict(DISCOVERY), seed=seed, rules=params.tolist(),
-                    proposals=found.proposals, oversize=found.oversize, events=found.events,
-                    archive=archive, **records)
-    manifest = json.dumps(metadata, allow_nan=False, indent=2)
-    path.mkdir(parents=True)
-    np.savez_compressed(path / 'states.npz', **states)
-    (path / 'discovery.json').write_text(manifest + '\n')
+class DiscoveryWriter:
+    """Stream per-organism arrays into NPZ files and publish the manifest last."""
+
+    def __init__(self, path: Path, seed: int, algorithm: str):
+        self.path = path
+        self.metadata: dict = dict(recipe=asdict(DISCOVERY), algorithm=algorithm, seed=seed,
+                                   proposals=0, oversize=0, individuals=[], groups=[], events=[])
+        self.files = ExitStack()
+
+    def __enter__(self):
+        self.path.mkdir(parents=True, exist_ok=True)
+        for name in ('discovery.json', 'states.npz', 'clips.npz'):
+            if (self.path / name).exists():
+                raise FileExistsError(f'Discovery results already exist in {self.path}')
+        with self.files as stack:
+            self.arrays = {
+                field: stack.enter_context(ZipFile(self.path / name, 'x', compression=ZIP_DEFLATED, compresslevel=1))
+                for field, name in [('state', 'states.npz'), ('clip', 'clips.npz')]
+            }
+            self.files = stack.pop_all()
+        return self
+
+    def append(self, found: Collection):
+        """Assign stable IDs in source order. Keep arrays out of optimizer feedback."""
+        for key in ('individuals', 'groups'):
+            records = self.metadata[key]
+            for row in getattr(found, key):
+                row['id'] = f'{key}_{len(records)}'
+                record = row.copy()
+                for array_name, bank in self.arrays.items():
+                    with bank.open(row['id'] + '.npy', 'w') as out:
+                        np.lib.format.write_array(out, record.pop(array_name), allow_pickle=False)
+                records.append(record)
+        self.metadata['events'].extend(found.events)
+        self.metadata['proposals'] += found.proposals
+        self.metadata['oversize'] += found.oversize
+
+    def finish(self, params: np.ndarray, archive: dict[str, str], **details):
+        self.files.close()
+        self.metadata.update(rules=params.tolist(), archive=archive, **details)
+        manifest = self.path / 'discovery.json'
+        temp = manifest.with_suffix('.tmp')
+        temp.write_text(json.dumps(self.metadata, allow_nan=False, separators=(',', ':')) + '\n')
+        temp.replace(manifest)
+
+    def __exit__(self, *exc):
+        self.files.close()
 
 
 def discover(
@@ -191,9 +229,11 @@ def discover(
         for start in range(0, len(rules), batch_size):
             indices = np.arange(start, min(start + batch_size, len(rules)))
             evaluate_batch(DISCOVERY, rules, indices, seed, found, pool=pool, scratch=scratch,
-                           replay_batch=min(4, len(indices)))
+                           replay_batch=min(4, len(indices)), keep_clips=output is not None)
     if output is not None:
-        _save(output, rules, seed, found)
+        with DiscoveryWriter(output, seed, 'discovery') as writer:
+            writer.append(found)
+            writer.finish(rules, {cell: row['id'] for cell, row in found.archive.items()})
     return found
 
 

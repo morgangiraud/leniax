@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
-<title>Leniax · Field atlas</title>
+<title>Leniax · Organism atlas</title>
 <style>{{CSS}}</style>
 </head>
 <body>
 <main>
 <header>
-<h1>Leniax <em>Field atlas</em></h1>
+<h1>Leniax <em>Organism atlas</em></h1>
 <div id="summary"><strong id="run"></strong><br><span id="counts"></span></div>
 </header>
-<aside id="warning" hidden></aside>
+
 <p id="notice" role="alert">Loading specimen frames…</p>
 <section id="inspect" class="inspect" aria-label="Specimen viewer">
 <div class="stage">
@@ -32,9 +32,11 @@
 </div>
 <dl id="details"></dl>
 <details id="estimates">
-<summary>Clip estimates</summary>
+<summary>Source and lineage</summary>
 <dl id="signals"></dl>
-<aside>Based on sampled 8-bit frames. Coherent speed requires motion confidence above 0.8. A dash marks an unavailable estimate.</aside>
+<aside id="events"></aside>
+<div class="flex" id="related"></div>
+<aside id="lineage"></aside>
 </details>
 <fieldset><legend>Palette</legend><div id="palettes"></div></fieldset>
 <fieldset><legend>Rendering</legend><div class="row" id="styles"><button>Density</button><button>Relief</button><button>Trails</button></div></fieldset>
@@ -57,10 +59,11 @@
 <div class="bar">
 <h2>Specimens <span class="mini" id="total"></span></h2>
 <div class="flex">
-<select id="sort" aria-label="Sort clips"><option value="overview">Overview</option><option value="change">Most change</option><option value="mass_speed">Centroid speed ↓</option><option value="mass_volume">Volume ↓</option>
-<option value="mass_density">Density ↓</option><option value="fitness">Lifetime ↓</option><option value="id">Archive ID</option></select>
+<select id="subset" aria-label="Filter specimens"><option value="all">All clips</option></select>
+<select id="sort" aria-label="Sort clips"><option value="overview">Overview</option><option value="change">Most change</option>
+<option value="id">Specimen ID</option></select>
 <button id="filter" aria-pressed="false" disabled>★ Only</button>
-<button id="save" disabled title="Download selected rules and starting keys as an archive">Export shortlist (0)</button>
+<button id="save" disabled title="Download a CSV with rule parameters and IDs for states.npz">Shortlist CSV (0)</button>
 </div>
 </div>
 <div id="tiles"></div>
@@ -72,7 +75,7 @@
 <section class="group" id="behavior">
 <div class="bar"><h2>Behavior map</h2><span class="mini" id="coverage"></span></div>
 <div class="maplayout">
-<canvas id="map" width="680" height="680" role="img" aria-label="All bins colored by surviving steps. Choose a bin by clicking, or use its archive ID."></canvas>
+<canvas id="map" width="680" height="680" role="img" aria-label="Behavior grid shaded by the number of individuals. Choose a bin by clicking or enter a specimen ID."></canvas>
 <div id="mapinfo">
 <div id="mode" class="row">
 <button id="archive" aria-pressed="true">Search grid</button>
@@ -84,10 +87,10 @@
 </div>
 <div id="axes"></div>
 <div class="key"></div>
-<div class="bar mini" id="keylabels"><span>0 steps</span><span id="max"></span></div>
+<div class="bar mini" id="keylabels"><span>1</span><span id="max"></span></div>
 <aside id="mapNote"></aside>
 <div class="flex"><p id="bin" aria-live="polite"></p><button id="cycle" hidden>Next in bin</button></div>
-<div class="flex"><label for="mapId">Archive ID</label><input type="number" id="mapId" min="1" step="1" required><button id="lookup">Locate</button><button id="view">View clip</button></div>
+<div class="flex"><label for="mapId">Specimen ID</label><input type="number" id="mapId" min="1" step="1" required><button id="lookup">Locate</button><button id="view">View clip</button></div>
 <aside id="hint"></aside>
 </div>
 </div>

@@ -15,8 +15,8 @@ For the window comparisons, 590 winners from the density × volume archive and 3
 
 We also tried **one-step turnover** in the analysis. The sum of absolute pixel changes divided by the combined mass of both frames was almost the inverse of density (−0.993 and −0.994). It never became a search descriptor.
 
-## Migrating a configuration
+## Current archive
 
-Use `archive=discovery` for spatial organization and change, `archive=coverage` for density and occupied volume, or `archive=locomotion` for coherent translation. The [paired experiments](../022_behavioral_signals/README.md) compare these choices. Centroid speed remains useful for reproducing older searches with `archive=legacy`.
+MAP-Elites and CMA-ME use compactness × deformation. The [paired experiments](../022_behavioral_signals/README.md) compare these axes with the retired alternatives. You can still inspect coherent speed in the explorer.
 
-Saved JSON grids retain their original coordinates. New evaluations reject retired names. To reproduce a retired calculation, see the [0.3.0 statistics implementation](https://github.com/morgangiraud/leniax/blob/0.3.0/leniax/statistics.py). Growth functions and the simulation update are unchanged.
+To reproduce a retired calculation, see the [0.3.0 statistics implementation](https://github.com/morgangiraud/leniax/blob/0.3.0/leniax/statistics.py).

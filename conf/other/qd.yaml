@@ -1,3 +1,1 @@
 atlas: true
-# Accept the old launcher override during Hydra composition. The search ignores it.
-render_bests: false

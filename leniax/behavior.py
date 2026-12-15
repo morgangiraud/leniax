@@ -1,9 +1,7 @@
-"""Periodic shape and motion signals for saved clips and winning starts."""
+"""Periodic shape and motion signals for isolated replay clips."""
 
 import math
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 from scipy import fft
 
@@ -28,7 +26,7 @@ def signal_bounds(axis: str, bins: int) -> list[float]:
     return [0., {'compactness': 1.05, 'mass_volume': 10.}.get(name, 1.)]
 
 
-def _motion(frames, interval, R, T, xp):
+def _motion(frames, interval, R, T):
     """Normalized circular correlation across frame pairs about 32 steps apart.
 
     A missing measurement is -1 inside the numerical search and None in the
@@ -38,27 +36,26 @@ def _motion(frames, interval, R, T, xp):
     if len(frames) <= lag:
         return dict.fromkeys(MOTION, -1.)
     h, w = frames.shape[1:]
-    textured = xp.ptp(frames, axis=(1, 2)) > 0
+    textured = np.ptp(frames, axis=(1, 2)) > 0
     valid = textured[lag:] & textured[:-lag]
-    transform = fft if xp is np else xp.fft
     centered = frames - frames.mean(axis=(1, 2), keepdims=True)
-    spectrum = transform.rfft2(centered)
-    norm = xp.sqrt((centered**2).sum(axis=(1, 2)))
+    spectrum = fft.rfft2(centered)
+    norm = np.sqrt((centered**2).sum(axis=(1, 2)))
     cross = spectrum[lag:] * spectrum[:-lag].conj()
-    weights = valid / xp.maximum(norm[lag:] * norm[:-lag], 1e-12)
-    average = (cross * weights[:, None, None]).sum(axis=0) / xp.maximum(valid.sum(), 1)
-    corr = transform.irfft2(average, s=(h, w))
-    peak = xp.clip(corr.max(), 0., 1.)
+    weights = valid / np.maximum(norm[lag:] * norm[:-lag], 1e-12)
+    average = (cross * weights[:, None, None]).sum(axis=0) / np.maximum(valid.sum(), 1)
+    corr = fft.irfft2(average, s=(h, w))
+    peak = np.clip(corr.max(), 0., 1.)
     # Repeated patterns can have several equally good translations. Pick the
     # shortest periodic displacement rather than the first positive FFT index.
-    y, x = xp.arange(h), xp.arange(w)
-    squared = xp.minimum(y, h - y)[:, None]**2 + xp.minimum(x, w - x)[None, :]**2
-    distance = xp.sqrt(xp.where(corr >= corr.max() - 1e-6, squared, h**2 + w**2).min())
+    y, x = np.arange(h), np.arange(w)
+    squared = np.minimum(y, h - y)[:, None]**2 + np.minimum(x, w - x)[None, :]**2
+    distance = np.sqrt(np.where(corr >= corr.max() - 1e-6, squared, h**2 + w**2).min())
     speed = distance * T / (lag * interval * R)
     return {
-        'coherent_speed': xp.where(valid.any() & (peak > .8), speed, -1.),
-        'motion_confidence': xp.where(valid.any(), peak, -1.),
-        'deformation': xp.where(valid.any(), 1 - peak, -1.),
+        'coherent_speed': np.where(valid.any() & (peak > .8), speed, -1.),
+        'motion_confidence': np.where(valid.any(), peak, -1.),
+        'deformation': np.where(valid.any(), 1 - peak, -1.),
     }
 
 
@@ -74,34 +71,6 @@ def clip_signals(clip: np.ndarray, stride: int, R: float, T: float) -> dict[str,
     frames = clip.astype(np.float32) / 255 if clip.dtype == np.uint8 else clip
     result: dict[str, float | None] = {name: float(values.mean()) for name, values in shape_signals(frames, np).items()}
     step = max(1, round(4 / stride))
-    motion = _motion(frames[::step], stride * step, R, T, np)
+    motion = _motion(frames[::step], stride * step, R, T)
     result.update({key: float(value) if value >= 0 else None for key, value in motion.items()})
     return result
-
-
-def build_motion_replay(update, R):
-    """Replay only the first winning start per candidate for temporal axes.
-
-    Match every second frame of the default atlas (64 samples, stride 2).
-    Holding this history for all starting states would multiply search memory
-    by the number of starts. Deterministic updates do not require a random key.
-    """
-    def one(starts, kernel, params, weights, T, counts):
-        count = counts.max()
-        cells = starts[counts.argmax()][None]
-        first = jnp.maximum(count - 127, (count - 1) % 2)
-        clip = jnp.zeros((32, *cells.shape[2:]), dtype=jnp.uint8)
-
-        def step(t, carry):
-            cells, clip = carry
-            offset = t - first
-            slot = jnp.where((offset >= 0) & (offset % 4 == 0), offset // 4, len(clip))
-            pixels = jnp.rint(255 * cells[0].max(axis=0)).astype(jnp.uint8)
-            clip = clip.at[slot].set(pixels, mode='drop')
-            cells, _, _ = update(None, cells, kernel, params, weights, 1. / T)
-            return cells, clip
-
-        _, clip = jax.lax.fori_loop(0, count, step, (cells, clip))
-        return _motion(clip.astype(jnp.float32) / 255, 4, R, T, jnp)
-
-    return jax.jit(jax.vmap(one))

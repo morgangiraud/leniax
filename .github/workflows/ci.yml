@@ -39,8 +39,11 @@ jobs:
           uv pip install --python "$venv_python" --no-deps --reinstall-package leniax dist/*.whl
           uv pip check --python "$venv_python"
           "$venv_python" -I -m leniax.organism_search --rule 0.6 0.00001 --seed 7 --output smoke
-          test -s smoke/discovery.json && test -s smoke/states.npz
+          "$venv_python" -I -m leniax.atlas smoke
+          test -s smoke/discovery.json && test -s smoke/states.npz && test -s smoke/clips.npz && test -s smoke/index.html
           tar -xzf dist/*.tar.gz
           cd leniax-*/
           "$venv_python" -c 'from tools.select_organisms import panel; panel()'
-          "$venv_python" -m pytest -q tests/test_calibrate_organisms.py tests/test_discovery.py tests/test_organism_search.py tests/test_selection.py
+          "$venv_python" -m pytest -q \
+            tests/test_{calibrate_organisms,discovery,organism_search,selection,atlas}.py \
+            tests/test_{signal_experiments,search_scaling,qd,map_elites,cma_me,benchmark_evolution}.py

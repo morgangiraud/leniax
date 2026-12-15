@@ -20,8 +20,8 @@ python examples/search_for_init.py -cp "$FIXTURES_DIR" -cn orbium-test render_pa
 python examples/search_for_init_mem_optimized.py -cp "$FIXTURES_DIR" -cn orbium-test render_params.pixel_size=1 run_params.max_run_iter=8 ++run_params.nb_init_search=3 ++other.log_level=30 "hydra.run.dir=$OUTPUT_DIR/search_for_init_mem_optimized"
 python examples/search_for_mutation.py -cp "$FIXTURES_DIR" -cn orbium-mut render_params.pixel_size=1 run_params.max_run_iter=8 ++run_params.nb_mut_search=3 ++other.log_level=30 "hydra.run.dir=$OUTPUT_DIR/search_for_mutation"
 for command in qd_map_elites qd_cmame; do
-    python "examples/$command.py" -cp "$FIXTURES_DIR" -cn qd_config-test run_params.max_run_iter=20 algo.budget=16 algo.batch_size=8 "hydra.run.dir=$OUTPUT_DIR/$command"
-    for result in final.json metrics.json config.yaml atlas.html atlas.json; do
+    python "examples/$command.py" algo.budget=1 algo.batch_size=1 ++algo.device=cpu "hydra.run.dir=$OUTPUT_DIR/$command"
+    for result in discovery.json states.npz clips.npz metrics.json config.yaml atlas.html atlas.json; do
         test -s "$OUTPUT_DIR/$command/$result"
     done
 done

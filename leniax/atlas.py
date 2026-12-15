@@ -1,30 +1,25 @@
-"""Build offline galleries from Leniax search archives and compare completed runs."""
+"""Explore archived organisms using the exact clips recorded during isolated validation."""
 
 import argparse
 import base64
-import hashlib
 import io
 import json
 import logging
 import math
 import os
-from dataclasses import asdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from time import perf_counter
 from urllib.parse import quote
 
-import jax
 import numpy as np
 from PIL import Image
 
-from . import atlas_replay, qd
-from .behavior import clip_signals
-from .map_elites import GridArchive
+from .organism_replay import BINS
 
 ASSETS = Path(__file__).with_name('assets')
 LOGGER = logging.getLogger(__name__)
-CLIP_VERSION = 2  # Bump when the encoding, framing or derived clip data changes.
+REPORT_KIND = 'organism-atlas'
 
 
 def _json(data) -> str:
@@ -56,7 +51,7 @@ def _center(axis):
     return float((idx[cut] + 1 - span / 2) % len(axis)), int(span)
 
 
-def _pack(clip, first, descriptors):
+def _pack(clip):
     """Tile grayscale samples into one lossless image for native browser decoding."""
     n, h, w = clip.shape
     cols = math.ceil(math.sqrt(n))
@@ -77,8 +72,8 @@ def _pack(clip, first, descriptors):
     if size == w or (np.minimum(jumps, w - jumps) > w / 4).any():
         size, path = w, [[w / 2, h / 2]] * n
     change = float(np.abs(np.diff(clip.astype(np.int16), axis=0)).mean()) if n > 1 else 0
-    return dict(png=_png(sheet), poster=_png(clip[n // 2]), path=path, size=size, first=first,
-                cols=cols, change=change, stats=descriptors)
+    return dict(png=_png(sheet), poster=_png(clip[n // 2]), path=path, size=size,
+                cols=cols, change=change)
 
 
 def _spread(items, coords, limit, start):
@@ -94,101 +89,6 @@ def _spread(items, coords, limit, start):
     return result
 
 
-def _select(grid, ids, min_steps, limit):
-    """Keep all survivors by default, or the longest 24 if none reach the horizon."""
-    entries = list(grid.elites.values())
-    if ids:
-        if any(i < 1 or i > len(entries) or entries[i - 1].fitness < 1 for i in ids):
-            raise ValueError('Choose one-based archive IDs with at least one valid step')
-        return list(dict.fromkeys(ids))
-    horizon = grid.qd_config['run_params']['max_run_iter']
-    selected = [i for i, e in enumerate(entries, 1) if e.fitness >= (min_steps or horizon)]
-    if not selected and min_steps is None:
-        selected = [i for i, e in enumerate(entries, 1) if e.fitness > 0]
-        selected.sort(key=lambda i: -entries[i - 1].fitness)
-        return selected[:limit or 24]
-    if limit is None or limit >= len(selected):
-        return selected
-    # Farthest-first sampling covers the grid even in a small preview.
-    coords = np.asarray(list(grid.elites))[np.array(selected) - 1] / np.asarray(grid.shape)
-    return _spread(selected, coords, limit, int(coords[:, -1].argmax()))
-
-
-def _overview(specimens, width):
-    """Lead with a moving, well-framed clip and a variety of behaviors."""
-    if not specimens:
-        return []
-    ranked = sorted(specimens, key=lambda s: -s['change'])
-    start = next((i for i, s in enumerate(ranked) if s['size'] < width), 0)
-    coords = np.array([[s['stats'][key] for key in atlas_replay.DESCRIPTORS] for s in ranked]) / [1, 1, 10]
-    front = _spread(ranked, coords, 18, start)
-    shown = {s['id'] for s in front}
-    return front + [s for s in ranked if s['id'] not in shown]
-
-
-def _clips(grid, selected, directory, device, frames, stride, batch_size, refresh):
-    """Cache density separately from styling. Invalidate on data or replay changes."""
-    cfg = grid.qd_config
-    entries = list(grid.elites.values())
-    digest = hashlib.sha256(_json([CLIP_VERSION, jax.__version__, device.platform, device.device_kind, frames, stride, cfg]).encode())
-    for source in sorted(Path(__file__).parent.glob('*.py')):
-        if source.name == 'atlas.py':
-            continue
-        digest.update(source.read_bytes())
-    paths = {}
-    for i in selected:
-        key = digest.copy()
-        key.update(_json(asdict(entries[i - 1])).encode())
-        paths[i] = directory / (key.hexdigest() + '.json')
-    missing = [i for i, path in paths.items() if refresh or not path.exists()]
-    LOGGER.info('%s, %d cached clips, %d to replay', device.device_kind, len(selected) - len(missing), len(missing))
-    skipped = []
-    with jax.default_device(device):
-        runs = atlas_replay.replay(cfg, [entries[i - 1] for i in missing], frames=frames, stride=stride, batch_size=batch_size)
-        for i, (e, clip, first, actual, descriptors) in zip(missing, runs, strict=True):
-            if not len(clip):
-                skipped.append(i)
-                LOGGER.warning('Skipping #%d, replay lasted %d steps, archive recorded %g', i, actual, e.fitness)
-                continue
-            packed = _pack(clip, first, descriptors)
-            # These estimates use the sampled, quantized display frames. Keep
-            # them separate from replay means and the original search axes.
-            world = e.metadata['world_params']
-            packed['signals'] = clip_signals(clip, stride, world['R'], world['T'])
-            _write(paths[i], _json(packed))
-    specimens = []
-    for i in selected:
-        if i not in skipped:
-            elite = asdict(entries[i - 1])
-            elite['metadata'].pop('main_path', None)
-            specimens.append(dict(id=i, elite=elite, **json.loads(paths[i].read_bytes())))
-    return specimens, skipped
-
-
-def _summary(grid, specimens, skipped):
-    cfg = grid.qd_config
-    horizon = cfg['run_params']['max_run_iter']
-    scores = [e.fitness for e in grid.elites.values()]
-    winners = [s for s in specimens if s['elite']['fitness'] == horizon]
-    # Re-bin both sets on identical reference grids. Clip values outside the
-    # range into edge bins, using the same boundary convention for every run.
-    shared = {}
-    for key, upper in [('mass_speed', 1), ('mass_volume', 10)]:
-        values = np.array([[s['stats']['mass_density'], s['stats'][key]] for s in winners]).reshape(-1, 2)
-        indices = np.clip((values + 1e-6) * 64 / [1, upper], 0, 63).astype(int)
-        shared[key] = dict(bins=len(np.unique(indices, axis=0)), median=float(np.median(values[:, 1])) if len(values) else None)
-    # Show a selection of different behaviors rather than six near-identical
-    # examples from the most densely populated region of each search.
-    ordered = sorted((winners or specimens)[:6], key=lambda s: s['stats']['mass_speed'])
-    preview = []
-    for s in ordered:
-        preview.append(dict(id=s['id'], poster=s['poster'], size=s['size'], center=s['path'][len(s['path']) // 2]))
-    return dict(axes=cfg['phenotype'], algorithm=grid.algorithm, budget=cfg['algo']['budget'], seed=cfg['run_params']['seed'],
-                starts=cfg['run_params']['nb_init_search'], horizon=horizon, world=cfg['render_params']['world_size'][0],
-                capacity=math.prod(grid.shape), occupied=len(scores), survivors=scores.count(horizon), verified=len(winners),
-                skipped=skipped, shared=shared, preview=preview, clips=len(specimens))
-
-
 def _page(name, data, *scripts):
     template = (ASSETS / f'{name}.html').read_text(encoding='utf-8')
     css = (ASSETS / 'atlas.css').read_text(encoding='utf-8')
@@ -196,92 +96,164 @@ def _page(name, data, *scripts):
     return template.replace('{{CSS}}', css).replace('{{JS}}', js).replace('{{DATA}}', _json(data))
 
 
-def build_atlas(archive: Path, *, device=None, frames=64, stride=2, batch_size=24, ids=None, limit=None,
-                min_steps=None, output: Path | None = None, refresh=False) -> Path:
+def _entries(run):
+    """Give each crop a stable one-based viewer ID across selection and sorting."""
+    archive = run['archive']
+    keys = set()
+    entries = {}
+    winners = {}
+    counts = Counter(r['archive_bin'] for r in run['individuals'])
+    sources = defaultdict(list)
+    events = defaultdict(list)
+    for event in run['events']:
+        for track in set(event['parents'] + event['children']):
+            events[event['rule'], event['start'], track].append(event)
+    for category in ('individuals', 'groups'):
+        for row in run[category]:
+            if row['id'] in keys:
+                raise ValueError('Repeated organism state ID')
+            keys.add(row['id'])
+            i = len(entries) + 1
+            cell = row['archive_bin']
+            if category == 'groups':
+                kind = 'group'
+            elif archive.get(cell) == row['id']:
+                kind = 'winner'
+                x, y = map(int, cell.split('-'))
+                if not (0 <= x < BINS and 0 <= y < BINS):
+                    raise ValueError('Archive coordinates outside the discovery grid')
+                winners[i] = [i, x, y, counts[cell], row['compactness'], row['deformation']]
+            else:
+                kind = 'individual'
+            source = (row['rule'], row['start'])
+            sources[source].append(i)
+            track = row['tracks']['standard']['id']
+            entries[i] = dict(id=i, kind=kind, row=row, rule=run['rules'][row['rule']],
+                              source=sources[source], events=events[(*source, track)])
+    if len(winners) != len(archive):
+        raise ValueError('Each archive bin must reference an individual in that bin')
+    return entries, winners
+
+
+def _select(entries, winners, ids, include_all, limit):
+    if ids:
+        if any(i not in entries for i in ids):
+            raise ValueError('Choose one-based specimen IDs from this run')
+        return list(dict.fromkeys(ids))
+    selected = list(entries if include_all else winners)
+    if limit is None or limit >= len(selected):
+        return selected
+    coords = np.array([entries[i]['row']['archive_bin'].split('-') for i in selected], dtype=float)
+    return _spread(selected, coords, limit, int(coords[:, -1].argmax()))
+
+
+def _clips(bank, entries, selected):
+    """Use saved tail frames, so the explorer and the optimizer see the same behavior."""
+    specimens = []
+    for i in selected:
+        entry = entries[i]
+        row = entry['row']
+        clip = bank[row['id']]
+        if clip.dtype != np.uint8 or clip.shape != (64, row['side'], row['side']):
+            raise ValueError(f'Invalid saved clip for specimen {i}')
+        specimens.append(dict(**entry, **_pack(clip)))
+    if not specimens:
+        return specimens
+    # Lead with visible motion and offer a spread of behaviors on the first page.
+    ranked = sorted(specimens, key=lambda s: -s['change'])
+    start = next((i for i, s in enumerate(ranked) if s['size'] < s['row']['side']), 0)
+    coords = np.array([s['row']['archive_bin'].split('-') for s in ranked], dtype=float)
+    front = _spread(ranked, coords, 18, start)
+    shown = {s['id'] for s in front}
+    return front + [s for s in ranked if s['id'] not in shown]
+
+
+def _summary(run, specimens):
+    """Count all validated discoveries, independent of which clips the page displays."""
+    rows = run['individuals']
+    winner_ids = set(run['archive'].values())
+    family = run.get('family')
+    return dict(kind=REPORT_KIND, algorithm=run['algorithm'], seed=run['seed'], recipe=run['recipe'],
+                version=family['version'] if family else 'v1', channels=family['channels'] if family else 1,
+                kernels=len(json.loads(family['filters'])) if family else 1,
+                evaluations=len(run['rules']), successful=len({r['rule'] for r in rows}),
+                individuals=len(rows), groups=len(run['groups']), clips=len(specimens),
+                occupied=len(run['archive']), bins=BINS, cells=len({r['cell'] for r in rows}),
+                winner_cells=len({r['cell'] for r in rows if r['id'] in winner_ids}),
+                moving=sum((r['coherent_speed'] or 0) > 0 for r in rows),
+                multipart=sum(r['multipart'] for r in rows))
+
+
+def build_atlas(archive: Path, *, ids=None, limit=None, include_all=False, output: Path | None = None) -> Path:
     """Create a self-contained HTML explorer and a small comparison summary."""
-    start = perf_counter()
     archive = Path(archive)
     if output is None:
-        if archive.name == 'final.json':
-            output = archive.with_name('selection.html' if ids else 'atlas.html')
-        else:
-            output = archive.with_suffix('.html')
+        output = archive.with_name('selection.html' if ids else 'atlas.html')
     if output.suffix != '.html' or output.resolve() == archive.resolve() or (
             output.name == 'atlas.html' and output.with_suffix('.json').resolve() == archive.resolve()):
         raise ValueError('Choose an HTML output separate from the archive')
-    if min(frames, stride, batch_size, *[v for v in (limit, min_steps) if v is not None]) <= 0:
-        raise ValueError('Frame count, stride, batch size, limit and minimum lifetime must be positive')
-    grid = GridArchive.load(archive)
-    cfg = grid.qd_config.copy()
-    cfg.pop('main_path', None)
-    size = cfg['render_params']['world_size']
-    if len(size) != 2 or size[0] != size[1] or len(grid.shape) != 2:
-        raise ValueError('The atlas requires a square 2D world with two behavior axes')
-    selected = _select(grid, ids, min_steps, limit)
-    if device is None:
-        device = qd.search_devices()[0]
-    specimens, skipped = _clips(grid, selected, archive.parent / '.atlas-cache', device, frames, stride, batch_size, refresh)
-    specimens = _overview(specimens, size[0])
-    report = _summary(grid, specimens, skipped)
-    data = dict(config=cfg, stride=stride, specimens=specimens, skipped=skipped,
-                bins=[[i, *key, int(e.fitness), *e.features] for i, (key, e) in enumerate(grid.elites.items(), 1)])
+    if limit is not None and limit < 1:
+        raise ValueError('Limit must be positive')
+    run = json.loads(archive.read_bytes())
+    entries, winners = _entries(run)
+    selected = _select(entries, winners, ids, include_all, limit)
+    with np.load(archive.with_name('clips.npz'), allow_pickle=False) as bank:
+        specimens = _clips(bank, entries, selected)
+    report = _summary(run, specimens)
+    data = dict(run=report, specimens=specimens, winners=list(winners.values()))
     _write(output, _page('atlas', data, 'render', 'export', 'viewer'))
     if output.name == 'atlas.html':
-        _write(output.with_suffix('.json'), _json(report))
-    LOGGER.info('%d clips in %.2fs, open %s', len(specimens), perf_counter() - start, output.resolve())
+        preview = [dict(id=s['id'], poster=s['poster'], side=s['row']['side'],
+                        size=s['size'], center=s['path'][len(s['path']) // 2]) for s in specimens[:6]]
+        _write(output.with_suffix('.json'), _json(dict(report, preview=preview)))
+    LOGGER.info('%d clips, open %s', len(specimens), output.resolve())
     return output
 
 
 def compare(pages: list[Path], output: Path) -> None:
-    """Link already generated galleries and compare full-length winners."""
+    """Link generated organism galleries and compare results at the run level."""
     reports = []
     for page in pages:
         if not page.is_file() or not page.with_suffix('.json').is_file():
-            LOGGER.warning('Skipping incomplete gallery %s', page)
+            continue
+        report = json.loads(page.with_suffix('.json').read_bytes())
+        if report.get('kind') != REPORT_KIND:
             continue
         path = Path(os.path.relpath(page, output.parent))
-        report = json.loads(page.with_suffix('.json').read_bytes())
         reports.append(dict(report, link=quote(path.as_posix()), name=path.parent.as_posix()))
     if not reports:
-        raise ValueError(f'No complete galleries in {output.parent}')
+        raise ValueError(f'No organism galleries in {output.parent}. Run python -m leniax.atlas {output.parent} to build them.')
     _write(output, _page('compare', reports, 'render', 'compare'))
     LOGGER.info('Open %s', output.resolve())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('path', type=Path, help='final.json or a directory containing one or more searches')
-    parser.add_argument('--device', choices=('auto', 'cpu', 'gpu'), default='auto')
-    parser.add_argument('--frames', type=int, default=64, help='Tail frames per clip (default 64)')
-    parser.add_argument('--stride', type=int, default=2, help='Simulation steps per sampled frame (default 2)')
-    parser.add_argument('--batch-size', type=int, default=24, help='Parallel replays (default 24)')
-    parser.add_argument('--ids', type=int, nargs='+', help='One-based archive entry numbers, overriding filters')
-    parser.add_argument('--limit', type=int, help='Limit previews to a spread of behaviors')
-    parser.add_argument('--min-steps', type=int, help='Minimum lifetime (default full length)')
-    parser.add_argument('--out', type=Path, help='Custom HTML filename for one archive')
-    parser.add_argument('--refresh', action='store_true', help='Ignore cached clips')
-    parser.add_argument('--index-only', action='store_true', help='Link existing atlases in a directory without replay')
+    parser.add_argument('path', type=Path, help='discovery.json or a directory containing one or more searches')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--ids', type=int, nargs='+', help='One-based specimen numbers, individuals followed by groups')
+    selection.add_argument('--all', action='store_true', help='Include every individual and group instead of just archive winners')
+    selection.add_argument('--index-only', action='store_true', help='Link existing galleries in a directory')
+    parser.add_argument('--limit', type=int, help='Select a spread of behaviors up to this many clips')
+    parser.add_argument('--out', type=Path, help='Custom HTML filename for one run')
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     folder = args.path.is_dir()
     if folder and (args.out or args.ids):
-        parser.error('Pass one archive file when using --ids or --out')
+        parser.error('Pass a discovery.json file when using --ids or --out')
     if args.index_only and not folder:
         parser.error('Pass a directory with --index-only')
+    if args.limit is not None and (args.ids or args.index_only):
+        parser.error('--limit requires a gallery selection without explicit IDs')
     try:
         if args.index_only:
             pages = sorted(args.path.rglob('atlas.html'))
         else:
-            os.environ.setdefault('XLA_PYTHON_CLIENT_PREALLOCATE', 'false')
-            if args.device == 'cpu':
-                jax.config.update('jax_platforms', 'cpu')
-            device = qd.search_devices(args.device)[0]
-            archives = sorted(args.path.rglob('final.json')) if folder else [args.path]
-            pages = [build_atlas(path, device=device, frames=args.frames, stride=args.stride, batch_size=args.batch_size,
-                                 ids=args.ids, limit=args.limit, min_steps=args.min_steps, output=args.out, refresh=args.refresh)
+            archives = sorted(args.path.rglob('discovery.json')) if folder else [args.path]
+            pages = [build_atlas(path, ids=args.ids, limit=args.limit, include_all=args.all, output=args.out)
                      for path in archives]
         if not pages:
-            parser.error(f'No search results in {args.path}')
+            parser.error(f'No organism search results in {args.path}')
         if folder:
             compare(pages, args.path / 'index.html')
     except (ValueError, OSError, KeyError) as exc:

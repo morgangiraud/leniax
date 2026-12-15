@@ -1,30 +1,29 @@
-import os
-import time
+"""Evolutionary rule search with independent organism extraction and archive feedback."""
+
+from __future__ import annotations
+
 import json
-import math
-from concurrent.futures import ThreadPoolExecutor
-from multiprocessing import get_context
 import logging
-from absl import logging as absl_logging
-from typing import Dict, Callable, List, Tuple
+import math
+import multiprocessing as mp
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import ExitStack
+from dataclasses import asdict
+from pathlib import Path
+from typing import Tuple
+
 import jax
-import jax.numpy as jnp
 import numpy as np
 
+from . import utils
+from .behavior import signal_bounds
 from .cma_me import CmaMe
-from .map_elites import GridArchive, GridSearch, MapElites
-from . import core as leniax_core
-from . import utils as leniax_utils
-from . import runner as leniax_runner
-from . import helpers as leniax_helpers
-from . import kernels as leniax_kernels
-from . import initializations as leniax_init
-from .behavior import MOTION, build_motion_replay
-from .constant import NB_STATS_STEPS
+from .discovery import RADIUS, TIME, RuleFamily
 from .lenia import LeniaIndividual
-from .statistics import build_compute_stats_fn
-
-QDMetrics = Dict[str, Dict[str, list]]
+from .map_elites import Discovery, GridSearch, MapElites
+from .organism_replay import BINS, archive_features
+from .organism_search import DISCOVERY, Collection, DiscoveryWriter, evaluate_batch
 
 
 def search_devices(backend: str = 'auto', count: int | str = 1) -> Tuple[jax.Device, ...]:
@@ -48,382 +47,7 @@ def search_devices(backend: str = 'auto', count: int | str = 1) -> Tuple[jax.Dev
     return tuple(local[:count])
 
 
-def _cpu_scores(pool: ThreadPoolExecutor, simulate: Callable, inputs: Tuple, descriptors: Tuple[str, ...]) -> Dict:
-    """Schedule independent starts so long-lived creatures do not stall a batch."""
-    # CPU views avoid launching JAX indexing operations for every start.
-    cells, *parameters = jax.device_get(inputs)
-    shape = cells.shape[:2]
-    device = inputs[0].device
-
-    def run_one(index):
-        row, col = index
-        with jax.default_device(device):
-            return jax.device_get(simulate(cells[row, col], *(arg[row] for arg in parameters)))
-
-    counts, means = zip(*pool.map(run_one, np.ndindex(shape)))
-    features = np.asarray(means).reshape(*shape, len(descriptors))
-    return {'N': np.asarray(counts).reshape(shape), **{name: features[..., i] for i, name in enumerate(descriptors)}}
-
-
-def _device_chunks(size: int, devices: int, offset: int, limit: int | None):
-    """Keep screening groups together and use every device with work available."""
-    if limit is not None and size >= devices * limit:
-        for start in range(offset * limit, size, devices * limit):
-            yield slice(start, start + limit)
-    else:
-        # Less than one full chunk per device. Distribute the remainder
-        # evenly, e.g. five candidates on four devices become 2, 1, 1, 1.
-        width, remainder = divmod(size, devices)
-        start = offset * width + min(offset, remainder)
-        if start < size:
-            yield slice(start, start + width + int(offset < remainder))
-
-
-def build_eval_lenia_config_mem_optimized_fn(
-    qd_config: Dict,
-    fitness_coef: float = 1.,
-    fft: leniax_kernels.FFTMode = True,
-    *,
-    staged: bool = False,
-    screening_steps: int = 144,
-    devices: Tuple[jax.Device, ...] | None = None,
-    chunk_size: int | None = None,
-    workers: int = 1,
-) -> Callable:
-    """Build a batched evaluator. The default runs every start for the full horizon.
-
-    Split a generation across local devices, preparing at most chunk_size
-    candidates per device at a time. Staged batches replay only survivors.
-    On a single CPU device workers > 1 instead schedules independent starts
-    with exact early stopping. Custom updates retain their full random stream.
-    """
-    steps = qd_config['run_params']['max_run_iter']
-    if steps < 1 or screening_steps < 1:
-        raise ValueError("Simulation and screening lengths must be positive")
-    if devices is None:
-        devices = search_devices()
-    if not devices or len(set(devices)) != len(devices) or any(
-        d.platform != devices[0].platform or d.process_index != jax.process_index() for d in devices
-    ):
-        raise ValueError("Select distinct local devices from one JAX backend")
-    if type(workers) is not int or workers < 1 or (chunk_size is not None and (type(chunk_size) is not int or chunk_size < 1)):
-        raise ValueError("Workers and chunk size must be positive integers")
-    if workers > 1 and (len(devices) != 1 or devices[0].platform != 'cpu'):
-        raise ValueError("Multiple workers require a single CPU device")
-    world = qd_config['world_params']
-    render = qd_config['render_params']
-    slug = world.get('get_state_fn_slug', 'v1')
-    names = _descriptor_names(qd_config)
-    descriptors = tuple(name for name in names if name not in MOTION)
-    motion = tuple(name for name in names if name in MOTION)
-    with jax.default_device(devices[0]):
-        K, mapping = leniax_kernels.get_kernels_and_mapping(
-            qd_config['kernels_params'], render['world_size'], world['nb_channels'], world['R'], fft
-        )
-        compute_stats = build_compute_stats_fn(world, render, descriptors=descriptors)
-    kernels = {device: jax.device_put(K, device) for device in devices}
-    update = leniax_helpers.build_update_fn(K.shape, mapping, slug, world.get('weighted_average', True), fft)
-    deterministic = (leniax_core.get_state, leniax_core.get_state_v2, leniax_core.get_state_simple)
-    independent = leniax_core.register[slug] in deterministic
-    if motion and (not independent or len(render['world_size']) != 2):
-        raise ValueError('Motion descriptors require deterministic 2D Lenia updates')
-    replay = build_motion_replay(update, world['R']) if motion else None
-    use_stages = staged and independent
-    run_one = leniax_runner.build_run_until_failure(update, compute_stats, steps, descriptors)
-
-    def batch_scores(key, batch, length):
-        stats, _ = leniax_runner.run_scan_mem_optimized(
-            key, *batch, length, world['R'], update, compute_stats
-        )
-        return _window_means(stats['N'], {name: stats[name] for name in descriptors})
-
-    # Keep the final cells and full histories inside the compiled computation.
-    # Leave the full reference runner available for profiling and comparisons.
-    score = jax.jit(batch_scores, static_argnums=2) if use_stages else batch_scores
-
-    def evaluate_chunk(chunk, device, shared_key, pool):
-        key, inputs = get_dynamic_args(qd_config, chunk, fft, base_kernel=kernels[device])
-        if shared_key is not None:
-            key = jax.device_put(shared_key, device)
-
-        def simulate(batch, length):
-            return jax.device_get(score(key, batch, length))
-
-        if pool is not None:
-            scores = _cpu_scores(pool, run_one, inputs, descriptors)
-        elif use_stages and screening_steps < steps:
-            scores = _screen_and_replay(simulate, inputs, steps, screening_steps)
-        else:
-            scores = simulate(inputs, steps)
-        temporal = {}
-        if replay is not None:
-            measured = jax.device_get(replay(*inputs, scores['N']))
-            temporal = {name: measured[name] for name in motion}
-        _apply_scores(chunk, scores, fitness_coef, temporal)
-        for ind in chunk:
-            if fft is not True or 'fft' in ind.qd_config['algo']:
-                ind.qd_config['algo']['fft'] = fft
-
-    def evaluate(individuals: List[LeniaIndividual]) -> List[LeniaIndividual]:
-        if not individuals:
-            return []
-        # Custom updates share the last candidate's post-initialization key
-        # across the original vmap. Preserve it even when the batch is split.
-        shared_key = None
-        if not independent and (len(devices) > 1 or (chunk_size is not None and chunk_size < len(individuals))):
-            last = individuals[-1]
-            with jax.default_device(devices[0]):
-                shared_key, _ = _initial_states(last.get_config(), jax.device_put(last.rng_key, devices[0]))
-
-        def evaluate_device(device, offset, pool=None):
-            with jax.default_device(device):
-                for section in _device_chunks(len(individuals), len(devices), offset, chunk_size):
-                    evaluate_chunk(individuals[section], device, shared_key, pool)
-
-        if len(devices) > 1:
-            # One independent queue per device. No full generation is ever
-            # materialized on device zero, and no padding enters the optimizer.
-            with ThreadPoolExecutor(len(devices)) as pool:
-                futures = [pool.submit(evaluate_device, device, i) for i, device in enumerate(devices)]
-                for future in futures:
-                    future.result()
-        elif workers > 1 and independent:
-            with ThreadPoolExecutor(workers) as pool:
-                evaluate_device(devices[0], 0, pool)
-        else:
-            evaluate_device(devices[0], 0)
-        return individuals
-
-    return evaluate
-
-
-def _screen_and_replay(simulate: Callable, inputs: Tuple, steps: int, cutoff: int) -> Dict:
-    """Merge per-start scores without expanding short histories to the full horizon."""
-    screened = simulate(inputs, cutoff)
-    counts = screened['N']
-    candidates, starts = np.where(counts == cutoff)
-    survivors = len(candidates)
-    if not survivors:
-        return screened
-
-    # Round up to bound the number of compiled shapes as survival rates change.
-    # A dense batch uses the original inputs and avoids duplicating large kernels.
-    bucket = 1 << (survivors - 1).bit_length()
-    if bucket >= counts.size or survivors * 2 >= counts.size:
-        return simulate(inputs, steps)
-
-    rows = np.pad(candidates, (0, bucket - survivors), mode='edge')
-    cols = np.pad(starts, (0, bucket - survivors), mode='edge')
-    compact = (inputs[0][rows, cols][:, None], *(arg[rows] for arg in inputs[1:]))
-    replayed = simulate(compact, steps)
-    merged = {}
-    for key, values in screened.items():
-        merged[key] = values.copy()
-        merged[key][candidates, starts] = replayed[key][:survivors, 0]
-    return merged
-
-
-def _descriptor_names(config: Dict) -> Tuple[str, ...]:
-    return tuple(key.removeprefix('behaviours.') for key in config.get('phenotype', []) if key.startswith('behaviours.'))
-
-
-def _archive_features(config: Dict) -> list[float]:
-    """Optionally scale the requested features before sending them to a unit grid."""
-    features = [leniax_utils.get_param(config, key) for key in config['phenotype']]
-    grid = config.get('grid', {})
-    bounds = grid.get('signal_bounds')
-    if bounds is None:
-        return features
-    if not np.array_equal(grid.get('features_domain'), [[0, 1]] * len(features)):
-        raise ValueError('signal_bounds requires a [0, 1] grid domain on every axis')
-    if len(bounds) != len(features) or any(not math.isfinite(hi - lo) or not lo < hi for lo, hi in bounds):
-        raise ValueError('Expected one increasing signal range per archive dimension')
-    if not all(map(math.isfinite, features)):
-        raise ValueError('Cannot normalize nonfinite archive features')
-    return [min(1., max(0., (x - lo) / (hi - lo))) for x, (lo, hi) in zip(features, bounds)]
-
-
-@jax.jit
-def _window_means(counts: jax.Array, histories: Dict) -> Dict:
-    """Reduce valid pre-update frames to one value per candidate and start."""
-    # Legacy archives can store the frame counts as floating point values.
-    counts = counts.astype(jnp.int32)
-    means = {'N': counts}
-    for name, history in histories.items():
-        # Collapse optional channel axes. Every history starts with [candidate, time, start].
-        values = history.reshape(*history.shape[:3], -1).mean(axis=-1)
-        width = min(NB_STATS_STEPS, values.shape[1])
-        offsets = jnp.arange(width)[None, :, None]
-        ends = counts[:, None, :]
-        indices = jnp.maximum(0, ends - width) + offsets
-        window = jnp.take_along_axis(values, indices, axis=1)
-        total = jnp.where(indices < ends, window, 0.).sum(axis=1)
-        means[name] = total / jnp.clip(counts, 1, width)
-    return means
-
-
-def _summarize(stats: Dict, descriptors: Tuple[str, ...]) -> Dict:
-    # Transfer only counts and descriptor means, once per pass.
-    return jax.device_get(_window_means(stats['N'], {name: stats[name] for name in descriptors}))
-
-
-def _initial_states(config: Dict, key: jax.Array) -> Tuple[jax.Array, jax.Array]:
-    starts = config['run_params']['nb_init_search']
-    if starts < 1:
-        raise ValueError("At least one initialization is required")
-    channels = config['world_params']['nb_channels']
-    size = config['render_params']['world_size']
-    initialize = leniax_init.register[config['algo']['init_slug']]
-    key, noise = initialize(key, starts * channels, size, config['world_params']['R'], config['kernels_params'][0]['gf_params'])
-    return key, noise.reshape((starts, channels, *size))
-
-
-def replay_initial_states(config: Dict) -> Tuple[jax.Array, jax.Array]:
-    """Recreate the complete batch so each stored winning index selects its original state."""
-    return _initial_states(config, jnp.asarray(config['algo']['init_rng_key'], dtype=jnp.uint32))
-
-
-def _prepare_starts(configs: List[Dict], individuals: List[LeniaIndividual], device: jax.Device | None):
-    """Batch GPU dispatch while retaining each candidate's exact random stream."""
-    config = configs[0]
-    world = config['world_params']
-    starts = config['run_params']['nb_init_search']
-    channels = world['nb_channels']
-    size = config['render_params']['world_size']
-    initialize = leniax_init.register[config['algo']['init_slug']]
-    builtins = (leniax_init.random_uniform, leniax_init.perlin, leniax_init.cropped_perlin)
-    if (device is not None and device.platform == 'gpu' and starts > 0 and initialize in builtins
-            and str(jax.random.key_impl(individuals[0].rng_key)) == 'threefry2x32'
-            and all(c['algo']['init_slug'] == config['algo']['init_slug'] and c['world_params']['R'] == world['R']
-                    for c in configs)):
-        keys = jax.device_put(jnp.stack([ind.rng_key for ind in individuals]), device)
-        params = [c['kernels_params'][0]['gf_params'] for c in configs]
-        keys, noise = leniax_init.initialize_batch(initialize, keys, starts * channels, size, world['R'], params)
-        return keys[-1], noise.reshape(len(configs), starts, channels, *size)
-
-    cells = []
-    for cfg, ind in zip(configs, individuals):
-        key = ind.rng_key if device is None else jax.device_put(ind.rng_key, device)
-        key, initial = _initial_states(cfg, key)
-        cells.append(initial)
-    return key, jnp.stack(cells)
-
-
-def get_dynamic_args(
-    qd_config: Dict,
-    leniax_sols: List[LeniaIndividual],
-    fft: leniax_kernels.FFTMode = True,
-    *,
-    base_kernel: jax.Array | None = None,
-) -> Tuple[jax.Array, Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]]:
-    """Prepare dynamic arguments for parallel simulations.
-
-    Args:
-        qd_config: Leniax QD configuration
-        leniax_sols: Candidate Leniax solutions
-        fft: Choose full FFT, real FFT, or spatial convolution
-        base_kernel: Precomputed filters for candidates that only vary growth or weights
-
-    Returns:
-        A 2-tuple representing a JAX PRNG key and a 5-tuple of the batch of simulation parameters of shape
-        ``[N_sols, N_init, nb_channels, world_dims...]``
-    """
-    world_params = qd_config['world_params']
-    nb_channels = world_params['nb_channels']
-    R = world_params['R']
-
-    render_params = qd_config['render_params']
-    world_size = render_params['world_size']
-
-    configs = [ind.get_config() for ind in leniax_sols]
-    rng_key, cells = _prepare_starts(configs, leniax_sols, base_kernel.device if base_kernel is not None else None)
-    all_Ks = []
-    all_gf_params = []
-    all_kernels_weight_per_channel = []
-    all_Ts = []
-
-    def filters(params):
-        # Raw filters may contain NumPy arrays whose equality is not scalar.
-        fields = [{k: v for k, v in p.items() if k not in ('gf_params', 'h')} for p in params]
-        return jax.tree_util.tree_flatten(fields)
-
-    def matches_base(params):
-        leaves, structure = filters(params)
-        return structure == base_structure and all(np.array_equal(a, b) for a, b in zip(leaves, base_leaves))
-
-    base_leaves, base_structure = filters(qd_config['kernels_params'])
-    for config in configs:
-        kernels_params = config['kernels_params']
-
-        if base_kernel is not None and matches_base(kernels_params):
-            K = base_kernel
-            ordered = sorted(kernels_params, key=lambda p: p['c_in'])
-            mapping = leniax_kernels.build_mapping(ordered, nb_channels)
-        else:
-            K, mapping = leniax_kernels.get_kernels_and_mapping(kernels_params, world_size, nb_channels, R, fft)
-        all_Ks.append(K)
-        all_gf_params.append([params for channel in mapping.cin_gf_params for params in channel])
-        all_kernels_weight_per_channel.append(mapping.kernels_weight_per_channel)
-        all_Ts.append(config['world_params']['T'])
-
-    # Upload each small parameter array once for the whole chunk.
-    dynamic_args = (
-        cells,
-        jnp.stack(all_Ks),
-        jnp.asarray(all_gf_params, dtype=jnp.float32),
-        jnp.asarray(all_kernels_weight_per_channel, dtype=jnp.float32),
-        jnp.asarray(all_Ts),
-    )
-
-    return rng_key, dynamic_args
-
-
-def update_individuals(
-    inds: List[LeniaIndividual],
-    stats: Dict[str, jnp.ndarray],
-    fitness_coef=1.,
-) -> List[LeniaIndividual]:
-    """Update Lenia individuals
-
-    .. Warning::
-        In the statistics dictionnary, the ``N`` statistic is of shape ``[N_sols, N_init]``.
-
-    Args:
-        inds: Evaluated Lenia individuals
-        stats: ``Dict[str, [N_sols, nb_iter, N_init]]``
-        fitness_coef: Multiply all returned fitness by this coefficient before ranking (mainly used to negate raw fitness values)
-
-    Returns:
-        Updated Lenia individuals
-    """
-    if not inds:
-        return []
-    descriptors = tuple(dict.fromkeys(name for ind in inds for name in _descriptor_names(ind.qd_config)))
-    return _apply_scores(inds, _summarize(stats, descriptors), fitness_coef)
-
-
-def _apply_scores(inds: List[LeniaIndividual], scores: Dict, fitness_coef: float, temporal: Dict | None = None) -> List[LeniaIndividual]:
-    counts = scores['N']
-    for i, ind in enumerate(inds):
-        end = int(counts[i].max())
-        winners = np.flatnonzero(counts[i] == end).tolist()
-        ind.set_init_props(ind.rng_key, winners)
-        ind.fitness = float(fitness_coef * end)
-
-        # Descriptors use only valid frames, independent of fitness scaling.
-        if 'phenotype' in ind.qd_config:
-            config = ind.get_config()
-            config['behaviours'] = {
-                name: float(values[i, winners[0]]) for name, values in scores.items() if name != 'N'
-            }
-            if temporal:
-                config['behaviours'].update({name: float(values[i]) for name, values in temporal.items()})
-            ind.features = _archive_features(config)
-
-    return inds
-
-
-def build_optimizer(config: Dict) -> GridSearch:
+def build_optimizer(config: dict) -> GridSearch:
     """Use the configured search for simulations and benchmarks."""
     algorithm = config['algo'].get('algorithm', 'map_elites')
     if algorithm == 'cma_me':
@@ -433,101 +57,166 @@ def build_optimizer(config: Dict) -> GridSearch:
     raise ValueError(f"Unknown search algorithm {algorithm!r}. Choose cma_me or map_elites.")
 
 
-def run_qd_search(
-    rng_key: jax.Array,
-    qd_config: Dict,
-    optimizer: GridSearch,
-    fitness_domain: Tuple[int, int],
-    eval_fn: Callable,
-    log_freq: int = 1,
-    n_workers: int = -1,
-) -> QDMetrics:
-    """Evaluate each batch together (-1), serially (0), or with a worker pool (>0)."""
-    budget = qd_config['algo']['budget']
-    low, high = fitness_domain
-    if budget < 1 or log_freq < 1 or low >= high:
-        raise ValueError('Expected a positive budget, logging interval and fitness range')
+def _family(config: dict) -> RuleFamily | None:
+    """Compile shared filters once. Only growth, mixing weights and T may evolve."""
+    world, run = config['world_params'], config['run_params']
+    if (tuple(config['render_params']['world_size']) != DISCOVERY.shape or world['R'] != RADIUS
+            or run['nb_init_search'] != DISCOVERY.starts or run['max_run_iter'] != 4096):
+        raise ValueError('Discovery uses 32 starts at 128², R=13 and 4096 isolated steps')
+    axes = ['behaviours.compactness', 'behaviours.deformation']
+    grid = config['grid']
+    if (config['phenotype'] != axes or grid['shape'] != [BINS, BINS] or grid['features_domain'] != [[0, 1]] * 2
+            or grid.get('signal_bounds') != [signal_bounds(axis, BINS) for axis in axes]):
+        raise ValueError('Discovery uses a 16 × 16 compactness × deformation archive')
+    if any(k['k_slug'] != 'circle_2d' or k['k_params'][0] != 1 for k in config['kernels_params']):
+        raise ValueError('Discovery requires circular kernels with interaction radius R=13')
+    # Each input needs a growth mean for initialization. Weighted updates
+    # also need at least one incoming weight for every output channel.
+    channels = set(range(world['nb_channels']))
+    inputs = {k['c_in'] for k in config['kernels_params']}
+    outputs = {k['c_out'] for k in config['kernels_params']}
+    if not channels or inputs != channels or not outputs <= channels or (world['weighted_average'] and outputs != channels):
+        raise ValueError('Kernel routing must cover every input and weighted output channel using valid channel IDs')
+    genes = {gene['key'] for gene in config['genotype']}
+    allowed = {f'kernels_params.{i}.{key}' for i in range(len(config['kernels_params']))
+               for key in ('gf_params.0', 'gf_params.1', 'h')}
+    if not genes <= allowed | {'world_params.T'}:
+        raise ValueError('Only growth parameters, kernel weights and T can vary within a rule family')
+    family = RuleFamily.from_config(config)
+    # Share the exact two-parameter representation with standalone discovery.
+    if (family.channels == 1 and family.version == 'v1' and family.weighted and world['T'] == TIME
+            and genes == {'kernels_params.0.gf_params.0', 'kernels_params.0.gf_params.1'}
+            and len(family.kernels) == 1):
+        kernel = family.kernels[0]
+        if (kernel['k_slug'], kernel['k_params'], kernel['kf_slug'], kernel['kf_params'], kernel['gf_slug'], kernel['h']) == (
+                'circle_2d', [1, [1.]], 'poly_quad', [4], 'poly_quad4', 1):
+            return None
+    return family
+
+
+def decode_rules(config, genes, family):
+    """Decode normalized optimizer proposals in the simulator's filter order."""
+    rules = []
+    for solution in genes:
+        candidate = LeniaIndividual(config, None, solution.tolist()).get_config()
+        kernels = sorted(candidate['kernels_params'], key=lambda k: k['c_in'])
+        rule = [v for k in kernels for v in k['gf_params']]
+        if family is not None:
+            rule.extend(k['h'] for k in kernels)
+            rule.append(candidate['world_params']['T'])
+        rules.append(rule)
+    params = np.asarray(rules, np.float32)
+    if not np.isfinite(params).all():
+        raise ValueError('Decoded rule parameters must be finite')
+    return params
+
+
+def _evaluate(params, ids, seed, family, devices, threads, pool, scratch, chunk_size):
+    """Use stable global rule IDs. Merge device results in proposal order."""
+    def chunk(device, indices):
+        found = Collection()
+        with jax.default_device(device):
+            evaluate_batch(DISCOVERY, params, indices, seed, found, pool=pool, scratch=scratch,
+                           replay_batch=min(4, max(1, len(indices) // 8)), family=family, keep_clips=True)
+        return found
+
+    # Boundary mutations can give a zero width, time constant or weight
+    # denominator. Keep their feedback slots empty without simulating NaNs.
+    kernels = family.kernels if family is not None else []
+    n = len(kernels) or 1
+    rules = params[ids]
+    valid = (rules[:, 1:2*n:2] > 0).all(axis=1)
+    if family is not None:
+        valid &= rules[:, -1] > 0
+        if family.weighted:
+            outputs = np.asarray([k['c_out'] for k in kernels])
+            weights = rules[:, 2*n:3*n]
+            for channel in range(family.channels):
+                valid &= weights[:, outputs == channel].sum(axis=1) != 0
+    ids = ids[valid]
+    size = min(chunk_size, max(1, math.ceil(len(ids) / len(devices))))
+    batch = Collection()
+    for first in range(0, len(ids), size * len(devices)):
+        jobs = []
+        for i, device in enumerate(devices):
+            j = first + i * size
+            indices = ids[j:j + size]
+            if len(indices):
+                jobs.append(threads.submit(chunk, device, indices))
+        for job in jobs:
+            part = job.result()
+            batch.individuals.extend(part.individuals)
+            batch.groups.extend(part.groups)
+            batch.events.extend(part.events)
+            batch.oversize += part.oversize
+            batch.proposals += part.proposals
+    return batch
+
+
+def score_organisms(found: Collection, first: int, genes: np.ndarray):
+    """Reward repeatable discovery without giving credit for clones within a start."""
+    starts = defaultdict(set)
+    for row in found.individuals:
+        starts[row['rule'], row['archive_bin']].add(row['start'])
+    for row in found.individuals:
+        hits = len(starts[row['rule'], row['archive_bin']])
+        row.update(recovered_starts=hits, fitness=hits / DISCOVERY.starts, features=archive_features(row),
+                   solution=genes[row['rule'] - first].tolist())
+
+
+def feedback(found: Collection, first: int, count: int) -> list[list[Discovery]]:
+    """One list per proposal, including explicit failures, in the original ask order."""
+    groups: list[list[Discovery]] = [[] for _ in range(count)]
+    for row in found.individuals:
+        groups[row['rule'] - first].append(Discovery(row['fitness'], row['features'], {'id': row['id']}))
+    return groups
+
+
+def run_qd_search(config: dict, output: Path, *, devices=None, workers=0, scratch=None, chunk_size=None, log_freq=1) -> dict:
+    """Spend a rule budget with one optimizer update per generation, including partial batches."""
+    devices = tuple(search_devices() if devices is None else devices)
+    if not devices or len(set(devices)) != len(devices) or len({d.platform for d in devices}) != 1:
+        raise ValueError('Choose distinct devices on one backend')
+    algo = config['algo']
+    budget, seed = algo['budget'], config['run_params']['seed']
+    if type(budget) is not int or budget < 1 or type(seed) is not int or not 0 <= seed < 2**31:
+        raise ValueError('Use a positive rule budget and a nonnegative 31-bit integer seed')
+    if (type(workers) is not int or workers < 0 or type(log_freq) is not int or log_freq < 1
+            or (chunk_size is not None and (type(chunk_size) is not int or chunk_size < 1))):
+        raise ValueError('Invalid extraction workers, log frequency or chunk size')
+    family = _family(config)
+    optimizer = build_optimizer(config)
     archive = optimizer.archive
-    metrics: QDMetrics = {name: {'x': [0], 'y': [0]} for name in (
-        'QD Score', 'Max Score', 'Archive Size', 'Archive Coverage'
-    )}
-
-    for iteration, start in enumerate(range(0, budget, optimizer.batch_size), 1):
-        t0 = time.perf_counter()
-        genes = optimizer.ask(min(optimizer.batch_size, budget - start))
-        rng_key, *keys = jax.random.split(rng_key, 1 + len(genes))
-        candidates = [LeniaIndividual(qd_config, key, row) for key, row in zip(keys, genes)]
-        if n_workers == -1:
-            scored = eval_fn(candidates)
-        elif n_workers == 0:
-            scored = list(map(eval_fn, candidates))
-        else:
-            with get_context("spawn").Pool(processes=n_workers) as pool:
-                scored = pool.map(eval_fn, candidates)
-        fitness = [ind.fitness for ind in scored]
-        features = [ind.features for ind in scored]
-        optimizer.tell(fitness, features, [ind.get_config() for ind in scored])
-
-        if iteration % log_freq and start + len(genes) < budget:
-            continue
-        scores = np.asarray([elite.fitness for elite in archive.elites.values()])
-        # Normalize the total by the capacity of the grid, including empty bins.
-        values = {
-            'QD Score': float((scores - low).sum()) / (high - low) / math.prod(archive.shape),
-            'Max Score': float(scores.max()),
-            'Archive Size': len(scores),
-            'Archive Coverage': 100 * archive.coverage,
-        }
-        for name, value in values.items():
-            metrics[name]['x'].append(iteration)
-            metrics[name]['y'].append(value)
-        archive.save('final.json')
-        logging.info("Generation %d, %d/%d candidates, %.2f%% coverage, best %.4f, %.2fs",
-                     iteration, start + len(genes), budget, 100 * archive.coverage, scores.max(), time.perf_counter() - t0)
-
+    metrics: dict = {'algorithm': optimizer.algorithm, 'seed': seed, 'generations': []}
+    params = np.empty((budget, 2 if family is None else 3 * len(family.kernels) + 1), np.float32)
+    successes = 0
+    with ExitStack() as stack:
+        writer = stack.enter_context(DiscoveryWriter(output, seed, optimizer.algorithm))
+        threads = stack.enter_context(ThreadPoolExecutor(max_workers=len(devices)))
+        pool = None
+        if workers:
+            pool = stack.enter_context(ProcessPoolExecutor(workers, mp_context=mp.get_context('spawn')))
+        utils.save_config(str(output), config)
+        for iteration, first in enumerate(range(0, budget, optimizer.batch_size), 1):
+            genes = optimizer.ask(min(optimizer.batch_size, budget - first))
+            end = first + len(genes)
+            params[first:end] = decode_rules(config, genes, family)
+            found = _evaluate(params, np.arange(first, end), seed, family, devices, threads, pool, scratch,
+                              chunk_size or 16)
+            score_organisms(found, first, genes)
+            writer.append(found)
+            candidates = feedback(found, first, len(genes))
+            outcomes = optimizer.tell(candidates)
+            successes += sum(bool(c) for c in candidates)
+            record = dict(evaluations=end, archive_bins=len(archive.elites), coverage=archive.coverage,
+                          individuals=len(writer.metadata['individuals']), groups=len(writer.metadata['groups']),
+                          successful_rules=successes, qd_score=sum(e.fitness for e in archive.elites.values()),
+                          new_bins=sum(o.new_bins for o in outcomes), improved_bins=sum(o.improved_bins for o in outcomes))
+            metrics['generations'].append(record)
+            if iteration % log_freq == 0 or end == budget:
+                logging.info('%s · %d/%d rules · %d individuals · %d occupied bins',
+                             optimizer.algorithm, end, budget, record['individuals'], record['archive_bins'])
+                (output / 'metrics.json').write_text(json.dumps(metrics, indent=2, allow_nan=False) + '\n')
+        winners = {'-'.join(map(str, cell)): elite.metadata['id'] for cell, elite in archive.elites.items()}
+        writer.finish(params, winners, family=asdict(family) if family else None)
     return metrics
-
-
-def load_qd_grid_and_config(grid_fullpath: str) -> Tuple[GridArchive, Dict]:
-    """Load a search grid from JSON and its simulation configuration."""
-    archive = GridArchive.load(grid_fullpath)
-    return archive, archive.qd_config
-
-
-def save_search_results(archive: GridArchive, metrics: QDMetrics) -> None:
-    """Write the configuration and numerical history alongside the final checkpoint."""
-    leniax_utils.save_config(os.getcwd(), archive.qd_config)
-    with open('metrics.json', 'w', encoding='utf-8') as file:
-        json.dump(metrics, file, indent=2, allow_nan=False)
-
-
-###
-# QD Debug
-###
-def rastrigin(pos: jnp.ndarray, A: float = 10.):
-    """Values are expected to be between [0, 1]"""
-    assert len(pos.shape) == 3
-    assert pos.shape[-1] == 2
-
-    pi2 = 2 * math.pi
-
-    scaled_pos = 8 * pos - 4
-    z = jnp.sum(scaled_pos**2 - A * jnp.cos(pi2 * scaled_pos), axis=-1)
-
-    return 2 * A + z
-
-
-def eval_debug(ind: LeniaIndividual, fitness_coef=1.):
-    """Debugging evaluation function """
-    # This function is usually called in forked processes, before launching any JAX code
-    # We silent it
-    # Disable JAX logging https://abseil.io/docs/python/guides/logging
-    absl_logging.set_verbosity(absl_logging.ERROR)
-
-    fitness = fitness_coef * rastrigin(jnp.array(ind.params)[jnp.newaxis, jnp.newaxis, :]).squeeze()
-    features = [ind.params[0] * 8 - 4, ind.params[1] * 8 - 4]
-
-    ind.fitness = fitness
-    ind.features = features
-
-    return ind

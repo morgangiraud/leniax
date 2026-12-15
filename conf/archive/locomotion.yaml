@@ -1,5 +1,0 @@
-# @package _global_
-phenotype: [behaviours.compactness, behaviours.coherent_speed]
-grid:
-  features_domain: [[0, 1], [0, 1]]
-  signal_bounds: auto

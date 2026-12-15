@@ -14,15 +14,13 @@ function display() {
   for (const run of reports) {
     const fragment = $('entry').content.cloneNode(true);
     const find = key => fragment.querySelector(key);
-    const title = run.axes.map(axisLabel).join(' × ');
-    find('h2').textContent = title.charAt(0).toUpperCase() + title.slice(1);
+    const capacity = run.bins ** 2;
+    find('h2').textContent = algorithm(run.algorithm);
     find('.source').textContent = run.name;
     find('.open').href = run.link;
-    find('.open').setAttribute('aria-label', 'Explore ' + title);
-    find('.parameters').textContent = algorithm(run.algorithm) + ' · ' + fmt(run.budget) +
-        ' candidates budgeted · ' + run.starts + ' starts · ' + fmt(run.horizon) + ' steps · seed ' +
-        run.seed;
-    const {poster} = renderer(run.world);
+    find('.open').setAttribute('aria-label', 'Explore ' + run.name);
+    find('.parameters').textContent = family(run) + ' · ' + count(run.evaluations, 'rule evaluation') +
+        ' · ' + run.recipe.starts + ' × ' + run.recipe.shape[0] + '² · Seed ' + run.seed;
     for (const s of run.preview) {
       const link = document.createElement('a'), canvas = document.createElement('canvas');
       link.href = run.link + '#' + s.id;
@@ -30,31 +28,28 @@ function display() {
       canvas.width = canvas.height = 200;
       link.append(canvas, element('span', number(s.id)));
       find('.strip').append(link);
-      poster(canvas, s, {style: 'Relief', palette: palette.value});
+      renderer(s.side).poster(canvas, s, {style: 'Relief', palette: palette.value});
     }
-    if (run.preview.length < 2) find('.bar.mini').hidden = true;
+    if (!run.preview.length) {
+      find('.strip').hidden = true;
+      find('.empty').hidden = false;
+    }
     const stats = {
-      'Full length': fmt(run.survivors),
-      'Filled bins': fmt(run.occupied) + ' / ' + fmt(run.capacity),
-      Coverage: (100 * run.occupied / run.capacity).toFixed(1) + '%'
+      Individuals: fmt(run.individuals),
+      'Filled bins': fmt(run.occupied) + ' / ' + fmt(capacity),
+      Coverage: (100 * run.occupied / capacity).toFixed(1) + '%',
+      'Successful rules': fmt(run.successful),
+      'Winner cells': fmt(run.winner_cells),
+      Movers: fmt(run.moving)
     };
     for (const [name, value] of Object.entries(stats)) {
       const cell = document.createElement('div');
       cell.append(element('dt', name), element('dd', value));
       find('dl').append(cell);
     }
-    if (run.verified !== run.survivors) {
-      find('.sample').textContent =
-          'Partial comparison using ' + fmt(run.verified) + ' of ' + fmt(run.survivors) + ' winners.';
-    }
-    const grid = find('.metrics');
-    for (const text of ['Behavior pair', 'Filled bins', 'Median']) grid.append(element('span', text));
-    for (const [key, stats] of Object.entries(run.shared)) {
-      const axis = axisLabel(key);
-      grid.append(
-          element('span', 'Density × ' + axis), element('strong', fmt(stats.bins)),
-          element('span', stats.median == null ? '—' : stats.median.toFixed(3) + ' ' + axis));
-    }
+    find('.sample').textContent = count(run.cells, 'shared cell') + ' across all individuals · ' +
+        fmt(run.multipart) + ' multipart · ' + count(run.groups, 'group') +
+        ' · ' + count(run.clips, 'clip') + ' in gallery';
     list.append(fragment);
   }
 }

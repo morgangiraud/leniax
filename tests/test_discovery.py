@@ -96,7 +96,7 @@ def test_audits_share_snapshots_and_preserve_both_isolates():
 
 
 def test_replay_and_archive_retain_distinct_records_but_count_one_visit(tmp_path, monkeypatch):
-    def fake_replay(states, params, steps):
+    def fake_replay(states, params, steps, *, family=None):
         assert steps in (1024, 3072)
         assert np.all(params == [.25, .0625])
         if steps == 3072:

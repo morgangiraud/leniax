@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the root of the Leniax checkout. The defaults run both algorithms and all five presets.
+# Run from the root of the Leniax checkout. The defaults run both algorithms on single-channel v1.
 set -euo pipefail
 
 usage() {
@@ -10,10 +10,12 @@ usage() {
 command -v uv >/dev/null || { echo "Install uv first using https://docs.astral.sh/uv/getting-started/installation/" >&2; exit 2; }
 backend=${1:-}
 case "$backend" in
-    cpu) env_dir=.venv; devices=1; export JAX_PLATFORMS=cpu ;;
+    cpu) env_dir=.venv; devices=1; workers=0; export JAX_PLATFORMS=cpu ;;
     gpu)
         env_dir=.venv-gpu
         devices=all
+        workers=8
+        export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
         export CUDA_DEVICE_ORDER=PCI_BUS_ID
         export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES-0}"
         export XLA_PYTHON_CLIENT_PREALLOCATE=false
@@ -28,7 +30,7 @@ case "${1:-both}" in
     *) usage ;;
 esac
 if (( $# )); then shift; fi
-case "${1:-all}" in
+case "${1:-base}" in
     all) presets=(base with_T behaviours 3c6k v2) ;;
     base|with_T|behaviours|3c6k|v2) presets=("$1") ;;
     *) usage ;;
@@ -53,9 +55,9 @@ for algorithm in "${algorithms[@]}"; do
         run="$root/$algorithm/$preset"
         echo "Running $algorithm / $preset"
         "$python_bin" "examples/qd_$algorithm.py" -cn "$config" \
-            "++algo.device=$backend" "++algo.devices=$devices" ++algo.log_freq=16 \
+            "++algo.device=$backend" "++algo.devices=$devices" "++algo.workers=$workers" ++algo.log_freq=1 \
             hydra.job.chdir=true "hydra.run.dir=$run" "$@"
-        for result in final.json metrics.json config.yaml; do
+        for result in discovery.json states.npz clips.npz metrics.json config.yaml; do
             [[ -s "$run/$result" ]] || { echo "Missing $run/$result" >&2; exit 1; }
         done
         if [[ -s "$run/atlas.html" ]]; then

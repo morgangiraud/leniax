@@ -1,13 +1,15 @@
-const {config, stride, specimens, bins, skipped} = JSON.parse($('data').textContent);
-const width = config.render_params.world_size[0], horizon = config.run_params.max_run_iter;
-const labels = config.phenotype.map(axisLabel);
+const {run, specimens, winners} = JSON.parse($('data').textContent);
 const clips = new Map(specimens.map(s => [s.id, s]));
 const clipAxes = {
-  mass_density: ['Density', 1], mass_speed: ['Centroid speed', 1], mass_volume: ['Volume', 10],
-  compactness: ['Compactness', 1.05], anisotropy: ['Anisotropy', 1], coherent_speed: ['Coherent speed', 1],
-  deformation: ['Deformation', 1], motion_confidence: ['Motion confidence', 1]
+  compactness: ['Compactness', 1.05], deformation: ['Deformation', 1],
+  anisotropy: ['Anisotropy', 1], coherent_speed: ['Coherent speed', 1],
+  motion_confidence: ['Motion confidence', 1]
 };
-const measure = (s, key) => s.stats[key] ?? s.signals?.[key];
+const kinds = {winner: 'Archive winner', individual: 'Individual', group: 'Group'};
+const stride = 2;
+const step = (s, i) => s.row.horizon + 1 - (s.path.length - i) * stride;
+const value = x => Number.isFinite(x) ? x.toFixed(4) : '—';
+let view;
 const notes = {
   Density: 'One color per cell value, from 0 to 1. Mono shows the original 8-bit intensity.',
   Relief: 'Smooth shading brings out the edges. The apparent height is a lighting effect.',
@@ -17,12 +19,12 @@ const short = new Set();
 let active = specimens[0], frame = 0, playing = false, prevTime = 0, selectedBin;
 let look = {palette: 'Lagoon', style: 'Relief', camera: 'Follow'};
 function draw() {
-  paint($('hero'), active, frame, look);
+  view.paint($('hero'), active, frame, look);
   $('timeline').value = frame;
-  $('time').textContent = 't = ' + (active.first + frame * stride);
-  const span = camera(active, frame, look)[2];
-  $('scale').textContent = (width / span).toFixed(1) + '×';
-  $('out').disabled = span >= width;
+  $('time').textContent = 't = ' + step(active, frame);
+  const span = view.camera(active, frame, look)[2];
+  $('scale').textContent = (active.row.side / span).toFixed(1) + '×';
+  $('out').disabled = span >= active.row.side;
   $('in').disabled = span <= 8;
 }
 function play(on) {
@@ -43,7 +45,7 @@ function setupLook() {
   let drag;
   canvas.onpointerdown = event => {
     canvas.setPointerCapture(event.pointerId);
-    const span = camera(active, frame, look)[2];
+    const span = view.camera(active, frame, look)[2];
     drag = {
       x: event.clientX,
       y: event.clientY,
@@ -92,65 +94,67 @@ function setupLook() {
 function resetFrame() {
   Object.assign(look, {x: 0, y: 0, zoom: 1});
 }
-// Project only the saved clips. Keep every archive ID in a colliding bin
-// so the viewer can step through examples without changing the archive.
-let projected = false, rows = bins;
+// The search grid counts independent individuals per bin. The projection
+// groups visible clips by a pair of recorded signals without editing the archive.
+let projected = false, rows = winners, peak = 0;
 const controls = [$('xAxis'), $('yAxis')];
 function updateMap(useClips) {
   projected = useClips;
   $('archive').setAttribute('aria-pressed', !projected);
   $('project').setAttribute('aria-pressed', projected);
   $('projection').hidden = !projected;
-  const keys = controls.map(el => el.value);
-  const axes = projected ? keys.map(key => clipAxes[key][0] + ' 0–' + clipAxes[key][1]) :
-      labels.map((name, i) => name + ' ' + config.grid.features_domain[i].join('–'));
+  const keys = projected ? controls.map(el => el.value) : ['compactness', 'deformation'];
+  const axes = keys.map(key => clipAxes[key][0] + ' 0–' + clipAxes[key][1]);
   $('axes').textContent = '→ ' + axes[0] + '     /     ↑ ' + axes[1];
-  rows = bins;
+  rows = winners;
   if (projected) {
     rows = [];
-    for (const s of specimens) {
-      const values = keys.map(key => measure(s, key));
+    const counts = new Map();
+    for (const s of order) {
+      const values = keys.map(key => s.row[key]);
       if (!values.every(Number.isFinite)) continue;
       const xy = values.map((v, i) => {
-        const n = config.grid.shape[i];
-        return Math.max(0, Math.min(n - 1, Math.floor((v + 1e-6) * n / clipAxes[keys[i]][1])));
+        const index = Math.floor(v * run.bins / clipAxes[keys[i]][1]);
+        return Math.max(0, Math.min(run.bins - 1, index));
       });
-      rows.push([s.id, ...xy, s.elite.fitness, ...values]);
+      const key = xy.join();
+      counts.set(key, (counts.get(key) || 0) + 1);
+      rows.push([s.id, ...xy, 0, ...values]);
     }
-    // The longest-lived example determines the cell's shade.
-    rows.sort((a, b) => a[3] - b[3]);
+    for (const row of rows) row[3] = counts.get(row[1] + ',' + row[2]);
   }
   const occupied = new Set(rows.map(b => b[1] + ',' + b[2])).size;
-  const size = config.grid.shape[0] * config.grid.shape[1];
-  const count = projected ? fmt(rows.length) + ' of ' + fmt(clips.size) + ' clips · ' : '';
-  $('coverage').textContent = count + fmt(occupied) + ' of ' + fmt(size) + ' bins occupied · ' +
+  const size = run.bins ** 2;
+  const subset = projected ? fmt(rows.length) + ' of ' + fmt(order.length) + ' clips · ' : '';
+  $('coverage').textContent = subset + fmt(occupied) + ' of ' + fmt(size) + ' bins occupied · ' +
       (100 * occupied / size).toFixed(1) + '%';
+  peak = rows.reduce((max, row) => Math.max(max, row[3]), 0);
+  $('max').textContent = count(peak, projected ? 'clip' : 'individual');
+  document.querySelector('.key').hidden = $('keylabels').hidden = peak < 2;
   $('mapNote').textContent = projected ?
-      'Density, volume and centroid speed use replay means. Other axes use clip estimates. Missing values are skipped and outliers land in edge bins. Color shows the longest lifetime.' :
-      'Empty bins are gray. Dots mark available clips. The orange outline marks the selected bin.';
-  if (!projected && config.grid.signal_bounds) {
-    $('mapNote').textContent += ' Search coordinates are normalized. Original ranges ' +
-        config.grid.signal_bounds.map(pair => pair.map(v => +v.toPrecision(4)).join(' to ')).join(' / ') + '.';
-  }
-  locate(selectedBin || bins[active?.id - 1]);
+      'Color shows clips per bin on a log scale for the current selection. Missing measurements are skipped and outliers land in edge bins.' :
+      'Color shows individuals per bin on a log scale. The bottom row is reserved for unavailable deformation. Dots mark winners with clips on this page.';
+  locate(selectedBin || active?.id);
 }
 
-function locate(b) {
-  const id = b?.[0];
-  selectedBin = bins[id - 1];
-  const selected = rows.find(row => row[0] === id);
-  const [nx, ny] = config.grid.shape, ctx = $('map').getContext('2d');
-  const dx = $('map').width / nx, dy = $('map').height / ny;
+function locate(id) {
+  selectedBin = id;
+  const clip = clips.get(id);
+  const selected = rows.find(row => row[0] === id) ?? (!projected && clip && clip.kind !== 'group' ?
+      winners.find(row => row[1] + '-' + row[2] === clip.row.archive_bin) : null);
+  const ctx = $('map').getContext('2d'), n = run.bins;
+  const dx = $('map').width / n, dy = $('map').height / n;
   const gap = Math.min(dx, dy) * .08;
   ctx.fillStyle = '#f8f7f2';
   ctx.fillRect(0, 0, $('map').width, $('map').height);
   ctx.fillStyle = '#e2e4de';
-  for (let x = 0; x < nx; x++)
-    for (let y = 0; y < ny; y++) ctx.fillRect(x * dx, y * dy, dx - gap, dy - gap);
+  for (let x = 0; x < n; x++)
+    for (let y = 0; y < n; y++) ctx.fillRect(x * dx, y * dy, dx - gap, dy - gap);
   const shades = gradient(['#b6cfc3', '#075546']);
   for (const [i, x, y, score] of rows) {
-    const r = (ny - y - 1) * dy;
-    ctx.fillStyle = 'rgb(' + shades[Math.round(Math.min(1, score / horizon) * 255)].join(',') + ')';
+    const r = (n - y - 1) * dy;
+    const index = Math.round(Math.log1p(score) / Math.log1p(peak) * 255);
+    ctx.fillStyle = 'rgb(' + shades[index].join(',') + ')';
     ctx.fillRect(x * dx, r, dx - gap, dy - gap);
     if (clips.has(i)) {
       ctx.fillStyle = '#ffffff';
@@ -162,62 +166,61 @@ function locate(b) {
   if (selected) {
     ctx.strokeStyle = '#ec6b25';
     ctx.lineWidth = Math.min(5, Math.min(dx, dy) / 4);
-    ctx.strokeRect(selected[1] * dx + 1, (ny - selected[2] - 1) * dy + 1, dx - gap - 2, dy - gap - 2);
+    ctx.strokeRect(selected[1] * dx + 1, (n - selected[2] - 1) * dy + 1, dx - gap - 2, dy - gap - 2);
   }
   const group = selected && projected ? rows.filter(row => row[1] === selected[1] && row[2] === selected[2]) : [];
   $('cycle').hidden = group.length < 2;
   $('cycle').textContent = 'Next in bin (' + group.length + ')';
-  $('cycle').onclick = () => locate(group[(group.indexOf(selected) + 1) % group.length]);
-  $('view').hidden = !clips.has(id);
+  $('cycle').onclick = () => locate(group[(group.indexOf(selected) + 1) % group.length][0]);
+  $('view').hidden = !clip;
   $('mapId').value = id ?? '';
   $('bin').textContent = selected ?
-      number(id) + ' · ' + fmt(selected[3]) + ' steps · ' + selected[4].toFixed(4) + ' / ' + selected[5].toFixed(4) :
-      b ? number(id) + ' · Unavailable for these axes' : 'Empty bin';
-  $('hint').textContent = b && !clips.has(b[0]) ?
-      (b[3] > 0 ? 'To render this entry, run the atlas command on final.json with --ids ' + b[0] +
-               ' --out pick-' + b[0] + '.html' :
-                  'There are no surviving frames for this entry.') :
-      '';
+      number(selected[0]) + (projected ? ' · ' : ' winner · ') + count(selected[3], projected ? 'clip' : 'individual') +
+      ' · ' + value(selected[4]) + ' / ' + value(selected[5]) :
+      id ? number(id) + ' · Outside this map' : 'Empty bin';
+  $('hint').textContent = id && !clip ?
+      'Render this specimen using python -m leniax.atlas discovery.json --ids ' + id :
+      selected && selected[0] !== id ? 'Specimen ' + number(id) + ' shares this winner’s bin.' : '';
 }
 function setupMap() {
   $('mode').hidden = !clips.size;
   $('archive').onclick = () => updateMap(false);
   $('project').onclick = () => updateMap(true);
   for (const [key, [name]] of Object.entries(clipAxes)) {
-    const available = specimens.some(s => Number.isFinite(measure(s, key)));
+    const available = specimens.some(s => Number.isFinite(s.row[key]));
     for (const el of controls) {
       const opt = new Option(name, key);
       opt.disabled = !available;
       el.add(opt);
     }
-    if (available && !key.startsWith('mass_')) $('sort').add(new Option(name + ' ↓', key));
+    if (available) $('sort').add(new Option(name + ' ↓', key));
   }
-  controls[1].value = 'compactness';
+  controls[1].value = 'deformation';
   controls.forEach((control, i) => {
     control.onchange = () => {
       const other = controls[1 - i];
-      if (control.value === other.value) other.value = control.value === 'mass_density' ? 'compactness' : 'mass_density';
+      if (control.value === other.value) other.value = control.value === 'compactness' ? 'deformation' : 'compactness';
       updateMap(true);
     };
   });
   $('map').onclick = event => {
-    const box = $('map').getBoundingClientRect(), [nx, ny] = config.grid.shape;
-    const x = Math.floor((event.clientX - box.left) / box.width * nx);
-    const y = ny - 1 - Math.floor((event.clientY - box.top) / box.height * ny);
-    locate(rows.find(b => b[1] === x && b[2] === y));
+    const box = $('map').getBoundingClientRect();
+    const x = Math.floor((event.clientX - box.left) / box.width * run.bins);
+    const y = run.bins - 1 - Math.floor((event.clientY - box.top) / box.height * run.bins);
+    locate(rows.find(b => b[1] === x && b[2] === y)?.[0]);
   };
-  $('mapId').max = bins.length;
+  $('mapId').max = run.individuals + run.groups;
+  $('mapId').disabled = $('lookup').disabled = !run.individuals && !run.groups;
   $('lookup').onclick = () => {
-    if ($('mapId').reportValidity()) locate(bins[Number($('mapId').value) - 1]);
+    if ($('mapId').reportValidity()) locate(Number($('mapId').value));
   };
   $('mapId').onkeydown = event => {
     if (event.key === 'Enter') $('lookup').click();
   };
   $('view').onclick = () => {
-    selectClip(clips.get(selectedBin[0]));
+    selectClip(clips.get(selectedBin));
     $('hero').scrollIntoView({block: 'center'});
   };
-  $('max').textContent = fmt(horizon) + ' steps';
   updateMap(false);
 }
 
@@ -237,7 +240,6 @@ function rate() {
   $('fps').textContent = (100 / Number($('rate').value)).toFixed(1) + ' fps · Δt ' + stride;
 }
 
-const {paint, camera, decode, renderIndices, poster} = renderer(width);
 const pageSize = 18;
 let page = 0, onlyStars = false, order = specimens, pending;
 
@@ -253,11 +255,36 @@ function details(id, info) {
   for (const [name, value] of Object.entries(info)) {
     const box = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
     dt.textContent = name;
-    dd.textContent = Number.isFinite(value) ? String(Number(value.toPrecision(5))) : '—';
+    dd.textContent = typeof value === 'string' ? value : Number.isFinite(value) ? String(Number(value.toPrecision(5))) : '—';
     if (Number.isFinite(value)) dd.title = String(value);
     box.append(dt, dd);
     list.append(box);
   }
+}
+
+function lineage(s) {
+  $('events').textContent = s.events.map(e =>
+      'Step ' + e.step + ' · ' + e.kind + ' · tracks ' + e.parents.join(', ') + ' → ' + e.children.join(', ')).join('\n');
+  const related = $('related');
+  related.replaceChildren();
+  related.hidden = s.source.length === 1;
+  if (related.hidden) return;
+  related.append('Same source world');
+  let missing = 0;
+  for (const id of s.source) {
+    if (id === s.id) continue;
+    const peer = clips.get(id);
+    if (!peer) {
+      missing++;
+      continue;
+    }
+    const link = document.createElement('button');
+    link.textContent = number(id);
+    link.title = kinds[peer.kind] + ' · Track ' + peer.row.tracks.standard.id;
+    link.onclick = () => selectClip(peer);
+    related.append(link);
+  }
+  if (missing) related.append(count(missing, 'more clip') + ' with --all');
 }
 
 // Decode only the current clip. A page of contact prints uses individual
@@ -265,38 +292,51 @@ function details(id, info) {
 async function selectClip(s) {
   pending = s;
   try {
-    const frames = await decode(s.png, s.path.length, s.cols);
+    const display = renderer(s.row.side);
+    const frames = await display.decode(s.png, s.path.length, s.cols);
     if (pending !== s) return;
+    view = display;
     active = {...s, frames};
     resetFrame();
     frame = 0;
-    const e = s.elite;
-    const meta = e.metadata;
+    const r = s.row;
     $('title').textContent = 'Specimen ' + number(s.id);
-    $('lifetime').textContent = fmt(e.fitness) + ' steps · start ' + (meta.algo.best_init_idxs[0] + 1) +
-        ' of ' + meta.run_params.nb_init_search;
+    $('lifetime').textContent = kinds[s.kind] + ' · ' + fmt(r.horizon) + ' steps' +
+        (r.recovered_starts ? ' · ' + r.recovered_starts + '/' + run.recipe.starts + ' starts' : '');
     $('hero').setAttribute('aria-label', 'Density replay for specimen ' + s.id);
-    const [m, sigma] = meta.kernels_params[0].gf_params;
     details('details', {
-      Density: s.stats.mass_density,
-      'Centroid speed': s.stats.mass_speed,
-      Volume: s.stats.mass_volume,
-      'Mean m': m,
-      'Width s': sigma,
-      'Time T': meta.world_params.T
+      Compactness: r.compactness,
+      Deformation: r.deformation,
+      'Coherent speed': r.coherent_speed,
+      [run.kernels === 1 ? 'Mean m' : 'First mean m']: r.m,
+      [run.kernels === 1 ? 'Width s' : 'First width s']: r.s,
+      'Shared cell': r.cell
     });
-    details('signals', Object.fromEntries(Object.entries(s.signals).map(([key, value]) => [clipAxes[key]?.[0] ?? key, value])));
+    const track = r.tracks.standard;
+    details('signals', {
+      'Rule index': r.rule, 'Start index': r.start, 'Source step': r.step,
+      'Track ID': track.id, Parents: track.parents.join(', ') || '—', 'Track frames': track.frames,
+      'Crop side': r.side, Anisotropy: r.anisotropy, Confidence: r.motion_confidence,
+      'Time T': s.rule.length === 2 ? 10 : s.rule.at(-1),
+      'Multipart': r.multipart ? 'Yes' : 'No', 'Score': r.fitness
+    });
+    $('lineage').textContent = 'Crop ' + r.id + ' in states.npz. Rule and start indices begin at zero. ' +
+        'A dash marks missing data. Coherent speed requires motion confidence above 0.8.' +
+        (r.recovered_starts ? ' Score is the fraction of starts for this rule that reached this bin.' : '') +
+        (run.channels > 1 ? ' The display uses the maximum intensity across channels.' : '');
+    lineage(s);
     $('timeline').max = s.path.length - 1;
     $('play').disabled = $('timeline').disabled = s.path.length === 1;
     if (s.path.length === 1) play(false);
-    if (onlyStars && !short.has(s.id)) {
+    if (!order.includes(s)) {
+      $('subset').value = 'all';
       onlyStars = false;
       reorder();
     }
     const targetPage = Math.floor(order.indexOf(s) / pageSize);
     if (page !== targetPage) showPage(targetPage);
     stars();
-    locate(bins[s.id - 1]);
+    locate(s.id);
     draw();
     if (location.hash !== '#' + s.id) history.replaceState(null, '', '#' + s.id);
   } catch (error) {
@@ -308,7 +348,7 @@ function stars() {
   const picked = short.has(active.id);
   $('star').setAttribute('aria-pressed', picked);
   $('star').textContent = picked ? '★ Shortlisted' : '☆ Shortlist';
-  $('save').textContent = 'Export shortlist (' + short.size + ')';
+  $('save').textContent = 'Shortlist CSV (' + short.size + ')';
   $('filter').disabled = $('save').disabled = !short.size;
   $('filter').setAttribute('aria-pressed', onlyStars);
   for (const button of $('tiles').children) {
@@ -324,7 +364,7 @@ function showPage(n) {
   $('prev').disabled = page === 0;
   $('next').disabled = page + 1 === total;
   $('page').textContent = (page + 1) + ' / ' + total;
-  $('total').textContent = fmt(order.length) + ' clips';
+  $('total').textContent = count(order.length, 'clip');
   $('tiles').replaceChildren();
   for (const s of order.slice(page * pageSize, (page + 1) * pageSize)) {
     const button = document.createElement('button');
@@ -342,20 +382,39 @@ function showPage(n) {
       if ($('hero').getBoundingClientRect().top < -40) $('hero').scrollIntoView({block: 'center'});
     };
     $('tiles').append(button);
-    poster(thumb, s, {palette: look.palette, style: 'Relief'}).catch(reportError);
+    renderer(s.row.side).poster(thumb, s, {palette: look.palette, style: 'Relief'}).catch(reportError);
   }
   stars();
 }
 
+function setupFilters() {
+  const rules = new Map();
+  for (const s of specimens) rules.set(s.row.rule, (rules.get(s.row.rule) || 0) + 1);
+  const el = $('subset');
+  for (const [kind, label] of Object.entries(kinds)) {
+    const total = specimens.filter(s => s.kind === kind).length;
+    const category = kind === 'individual' ? 'Other individuals' : label + 's';
+    if (total && total < specimens.length) el.add(new Option(category + ' (' + total + ')', kind));
+  }
+  for (const [rule, total] of Array.from(rules).sort((a,b) => a[0] - b[0])) {
+    if (total > 1) el.add(new Option('Rule ' + rule + ' (' + total + ')', 'rule-' + rule));
+  }
+  el.hidden = el.options.length === 1;
+  el.onchange = () => {
+    onlyStars = false;
+    reorder();
+  };
+}
+
 function reorder() {
-  const key = $('sort').value;
-  const rank = s => key === 'id' ? -s.id :
-      key === 'fitness'          ? s.elite.fitness :
-      key === 'change'           ? s.change :
-                                   measure(s, key) ?? -Infinity;
-  order = specimens.filter(s => !onlyStars || short.has(s.id));
+  const key = $('sort').value, subset = $('subset').value;
+  const rank = s => key === 'id' ? -s.id : key === 'change' ? s.change : s.row[key] ?? -Infinity;
+  order = specimens.filter(s => onlyStars ? short.has(s.id) :
+      subset === 'all' || subset === s.kind || subset === 'rule-' + s.row.rule);
   if (key !== 'overview') order.sort((a, b) => rank(b) - rank(a));
   showPage(0);
+  if (projected) updateMap(true);
+  if (!order.some(s => s.id === active.id)) selectClip(order[0]);
 }
 
 function updateLook() {
@@ -372,7 +431,7 @@ function updateLook() {
 }
 
 async function saveArt() {
-  const s = active, t = frame, settings = {...look};
+  const s = active, t = frame, settings = {...look}, display = view;
   const format = $('format').value;
   const still = format === 'png' || format === 'transparent';
   const size = still ? 2048 : format === 'gif' ? 384 : 1024;
@@ -387,13 +446,13 @@ async function saveArt() {
       count,
       delay: Number($('rate').value),
       palette: tables[settings.palette],
-      render: (i, n) => renderIndices(s, still ? t : i, n, settings),
+      render: (i, n) => display.renderIndices(s, still ? t : i, n, settings),
       progress: i => {
         button.textContent = i + ' / ' + count
       }
     });
     const suffix = still ?
-        '-t' + (s.first + t * stride) + (format === 'transparent' ? '-transparent' : '') + '.png' :
+        '-t' + step(s, t) + (format === 'transparent' ? '-transparent' : '') + '.png' :
         '.' + format;
     download(blob, basename(s, settings) + suffix);
   } catch (error) {
@@ -406,27 +465,23 @@ async function saveArt() {
 }
 
 async function init() {
-  const survivors = bins.filter(b => b[3] === horizon).length;
-  $('run').textContent = algorithm(config.algo.algorithm) + '   /   ' + labels.join(' × ') + '   /   Seed ' +
-      config.run_params.seed;
-  $('counts').textContent = fmt(survivors) + ' full-length winners in ' + fmt(bins.length) + ' occupied bins';
-  const warnings = [];
-  if (skipped.length) warnings.push(skipped.length + ' clips skipped because the replay lifetime differed.');
-  if (config.world_params.nb_channels > 1)
-    warnings.push('The display uses the maximum intensity across channels.');
-  $('warning').hidden = !warnings.length;
-  $('warning').textContent = warnings.join(' ');
+  $('run').textContent = algorithm(run.algorithm) + '   /   ' + family(run) + '   /   Seed ' + run.seed;
+  $('counts').textContent = count(run.individuals, 'individual') + ' · ' + count(run.groups, 'group') +
+      ' · ' + count(run.occupied, 'occupied bin');
   setupMap();
   if (!clips.size) {
-    $('notice').textContent = 'No replayable clips for this selection. The archive map remains available.';
+    $('notice').textContent = run.groups ?
+        'No archive winners. Use --all to inspect the isolated groups.' :
+        'No independently viable organisms found. Try another seed or a larger search budget.';
     $('collection').hidden = $('inspect').hidden = true;
-    locate(bins[0]);
     return;
   }
+  setupFilters();
   $('prev').onclick = () => showPage(page - 1);
   $('next').onclick = () => showPage(page + 1);
   $('sort').onchange = reorder;
   $('filter').onclick = () => {
+    $('subset').value = 'all';
     onlyStars = !onlyStars;
     reorder()
   };
@@ -442,8 +497,17 @@ async function init() {
     stars();
   };
   $('save').onclick = () => {
-    const data = {version: 1, config, elites: Array.from(short, id => clips.get(id).elite)};
-    download(new Blob([JSON.stringify(data)], {type: 'application/json'}), 'leniax-shortlist.json');
+    const picks = Array.from(short, id => clips.get(id));
+    const params = ['m', 's'];
+    for (let k = 2; k <= run.kernels; k++) params.push('m' + k, 's' + k);
+    if (picks[0].rule.length > 2) {
+      for (let k = 1; k <= run.kernels; k++) params.push('h' + k);
+      params.push('T');
+    }
+    const keys = ['id', 'seed', 'rule', 'start', 'step', 'compactness', 'deformation', 'archive_bin', 'cell'];
+    const rows = picks.map(s => [...s.rule, ...keys.map(key => s.row[key])]);
+    const csv = [[...params, ...keys], ...rows].map(row => row.join(',')).join('\n') + '\n';
+    download(new Blob([csv], {type: 'text/csv'}), 'leniax-shortlist.csv');
   };
   $('download').onclick = saveArt;
   if (!videoSupported()) {

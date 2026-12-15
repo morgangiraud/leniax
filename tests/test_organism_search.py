@@ -11,7 +11,7 @@ from leniax import organism_search as search
 
 def test_discover_keeps_each_independent_crop_and_separates_groups(monkeypatch, tmp_path):
     # Use two separate regions, including one across the periodic seam.
-    def source(recipe, params, indices, seed):
+    def source(recipe, params, indices, seed, family):
         assert recipe is search.DISCOVERY and seed == 41
         assert params.dtype == np.float32
         frames = np.zeros((2, len(indices), 1, 1, 64, 96), np.float32)
@@ -19,9 +19,9 @@ def test_discover_keeps_each_independent_crop_and_separates_groups(monkeypatch, 
         frames[:, :, 0, 0, 0, 48] = .456789
         return frames
 
-    def replay(rows, params, batch):
+    def replay(rows, params, batch, **options):
         for r in rows:
-            r.update(status='confirmed', terminal_groups=1 if r['rule'] != 1 else 2, archive_bin='4-3')
+            r.update(clip=np.ones((64, 8, 8), np.uint8), status='confirmed', terminal_groups=1 if r['rule'] != 1 else 2, archive_bin='4-3')
             if r['rule'] == 2:
                 r['status'] = 'extinct'
 

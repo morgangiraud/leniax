@@ -29,3 +29,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           uv run --no-sync make typecheck test-examples
+      - name: Smoke-test wheel and source distribution outside the checkout
+        if: matrix.python == '3.12'
+        run: |
+          work=$(mktemp -d)
+          uv build --out-dir "$work/dist"
+          venv_python="$PWD/.venv/bin/python"
+          cd "$work"
+          uv pip install --python "$venv_python" --no-deps --reinstall-package leniax dist/*.whl
+          uv pip check --python "$venv_python"
+          "$venv_python" -I -c 'from leniax import discovery, environments; from leniax.organism_search import Collection, Recipe, evaluate_batch'
+          tar -xzf dist/*.tar.gz
+          cd leniax-*/
+          "$venv_python" -c 'from tools.select_organisms import panel; panel()'
+          "$venv_python" -m pytest -q tests/test_calibrate_organisms.py tests/test_discovery.py

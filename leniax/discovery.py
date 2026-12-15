@@ -35,11 +35,13 @@ def simulator(shape: tuple[int, int]):
     rule = dict(k_slug='circle_2d', k_params=[1, [1.]], kf_slug='poly_quad', kf_params=[4],
                 gf_slug='poly_quad4', gf_params=[.17, .015], h=1, c_in=0, c_out=0)
     kernel, mapping = kernels.get_kernels_and_mapping([rule], list(shape), 1, RADIUS, True)
+    # Keep the FFT and growth field in single precision even with JAX x64 enabled.
+    kernel = kernel.astype(jnp.complex64)
     update = helpers.build_update_fn(kernel.shape, mapping, 'v1', True, True)
 
     @jax.vmap
     def step(worlds, params):
-        return update(None, worlds, kernel, params[None], jnp.ones((1, 1)), 1. / TIME)[:2]
+        return update(None, worlds, kernel, params[None].astype(jnp.float32), jnp.ones((1, 1), jnp.float32), 1. / TIME)[:2]
 
     return step
 

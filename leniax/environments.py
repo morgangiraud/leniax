@@ -19,6 +19,11 @@ from .perlin import interpolant
 _BOUNDS = {1: (-0.790276, 0.790727), 2: (-0.788556, 0.788423), 4: (-0.784284, 0.794212)}
 # Retain the pilot assignment in each of the two 256-rule cohorts.
 _ORDER = np.random.default_rng(8927).permutation(256).astype(np.int32)
+# Each original level spans two consecutive positions of a 16-draw schedule.
+_WEIGHTED = {
+    "low": np.repeat(np.arange(8), [4, 4, 2, 2, 1, 1, 1, 1]),
+    "extremes": np.repeat(np.arange(8), [3, 3, 1, 1, 1, 1, 3, 3]),
+}
 
 
 def lattice(shape: tuple[int, int], initializer: str, spacing_R: int | None, *, radius: int = 13) -> tuple[int, int]:
@@ -76,8 +81,8 @@ def _patches(shape, gains, jitter, radius):
     return result
 
 
-def _choice(index, seed):
-    return (jnp.asarray(_ORDER)[index % 256] + 3 * (seed - 501)) % 8
+def _choice(index, seed, period=8):
+    return (jnp.asarray(_ORDER)[index % 256] + 3 * (seed - 501)) % period
 
 
 def _levels(m):
@@ -85,42 +90,65 @@ def _levels(m):
     return m + ((4 * jnp.arange(8, dtype=jnp.float32) + 1.5) / 32) * (jnp.minimum(1., 3 * m) - m)
 
 
-def _schedule(choice, starts):
+def _reweight(indices, phase, schedule):
+    if schedule == "uniform":
+        return indices
+    return jnp.asarray(_WEIGHTED[schedule])[2 * indices + phase % 2]
+
+
+def _schedule(choice, starts, schedule="uniform"):
     if starts == 1:
-        return choice[None]
+        return _reweight(choice[None] % 8, choice // 8, schedule)
     if starts == 2:
-        return choice % 4 + jnp.array([0, 4])
+        return _reweight(choice % 4 + jnp.array([0, 4]), choice // 4, schedule)
     if starts <= 0 or starts % 8:
         raise ValueError("Use one, two or a positive multiple of eight starts")
-    return jnp.repeat(jnp.arange(8), starts // 8)
+    indices = jnp.repeat(jnp.arange(8), starts // 8)
+    # Eight starts take the even or odd slots. With more starts alternate
+    # within each repeated level so each pair covers both slots.
+    phase = choice if starts == 8 else choice + jnp.arange(starts)
+    return _reweight(indices, phase, schedule)
 
 
-def _local_gains(key, levels, choice, starts, shape, radius):
+def _local_gains(key, levels, choice, starts, shape, radius, schedule="uniform"):
     ny, nx = (max(2, round(size / (8 * radius))) for size in shape)
     # Distribute any remainder across rules, then randomize spatial placement.
-    indices = (choice + jnp.arange(starts * ny * nx)) % 8
+    slots = jnp.arange(starts * ny * nx)
+    # Each block of eight visits all levels. Rotate complementary halves of
+    # the weighted schedule without changing the spatial permutation.
+    indices = _reweight((choice + slots) % 8, choice + slots // 8, schedule)
     return levels[jax.random.permutation(key, indices)].reshape(starts, ny, nx)
 
 
-@partial(jax.jit, static_argnames=("shape", "starts", "initializer", "spacing_R", "radius"))
+@partial(jax.jit, static_argnames=("shape", "starts", "initializer", "spacing_R", "radius", "schedule"))
 def generate(params: jax.Array, indices: jax.Array, seed: int, shape: tuple[int, int], starts: int,
-             initializer: str, spacing_R: int | None, *, radius: int = 13) -> jax.Array:
+             initializer: str, spacing_R: int | None, *, radius: int = 13, schedule: str = "uniform") -> jax.Array:
     """Generate float32 [batch, starts, 1, height, width] worlds for paired trials.
 
     `params` contains the raw (m, s) pairs. Use stable panel indices 0..255 for
     archived rules and 256..511 for fresh ones, regardless of batch ordering.
     Pass None for pilot spacing. Full, envelope and patches share the same
-    texture for fixed indices, seed, shape, starts and spacing.
+    texture for fixed indices, seed, shape, starts and spacing. Gain levels
+    0..7 have equal frequency under `uniform`. The `low` and `extremes` weights
+    per 16 draws are (4,4,2,2,1,1,1,1) and (3,3,1,1,1,1,3,3), respectively.
+    Half schedules alternate by rule and seed. Only gains change between them.
     """
     counts = lattice(shape, initializer, spacing_R, radius=radius)
+    if schedule != "uniform":
+        if schedule not in _WEIGHTED:
+            raise ValueError("Expected uniform, low or extremes")
+        if initializer == "pilot":
+            raise ValueError("Pilot uses the uniform schedule")
     if params.shape != (indices.size, 2) or indices.ndim != 1:
         raise ValueError("Expected [batch, 2] params and [batch] indices")
     root = jax.random.PRNGKey(seed)
 
     def one(m, index):
         key = jax.random.fold_in(root, index)
-        levels, choice = _levels(m), _choice(index, seed)
-        gains = levels[_schedule(choice, starts)]
+        # Single starts need all 16 slots across a cohort for weighted draws.
+        period = 16 if starts == 1 and initializer == "full" and schedule != "uniform" else 8
+        levels, choice = _levels(m), _choice(index, seed, period)
+        gains = levels[_schedule(choice, starts, schedule)]
         if initializer == "pilot":
             return initializations._perlin(key, starts, list(shape), radius, gains)[1]
         texture, order, offsets = jax.random.split(key, 3)
@@ -130,7 +158,7 @@ def generate(params: jax.Array, indices: jax.Array, seed: int, shape: tuple[int,
         if initializer == "full":
             amplitude = gains[:, None, None]
         else:
-            local = _local_gains(order, levels, choice, starts, shape, radius)
+            local = _local_gains(order, levels, choice, starts, shape, radius, schedule)
             if initializer == "envelope":
                 amplitude = _interpolate(shape, local)
             else:

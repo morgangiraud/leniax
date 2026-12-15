@@ -1,14 +1,15 @@
-include examples/*.py
+include examples/*.py examples/*.png
 include scripts/search.sh
+include tools/*.py
+include tests/examples.sh tests/fixtures/*.yaml tests/fixtures/*.p
 include makefile uv.lock
 
-include conf/*.yaml
-include conf/**/*.yaml
-include conf/species/**/*
+recursive-include conf *.yaml
 
 include experiments/**/*.yaml
-include experiments/013_descendants/official_all_metadata.json
 include experiments/019_neural_lenia/emoji*.png
+recursive-include experiments/023_organism_discovery README.md *.csv *.png *.npz
+recursive-include experiments/024_discovery_selection README.md *.csv *.png
 
 include benchmarks/*.py
 include benchmarks/README.md

@@ -44,6 +44,19 @@ def test_localized_requires_space_and_living_support_on_both_axes():
         discovery.localized(state[None])
 
 
+def test_float32_observation_and_replay_when_jax_x64_is_enabled():
+    from jax.experimental import enable_x64
+
+    states = np.random.default_rng(6).random((1, 1, 32, 40), dtype=np.float32)
+    params = np.array([[.4, .08]], np.float64)
+    with enable_x64():
+        stats, frames = discovery.observe(states[:, None], params, 1, 1)
+        final, clips = discovery.replay(states, params, 128)
+    assert stats['growth'].dtype == frames.dtype == final.dtype == np.float32
+    assert clips.dtype == np.uint8
+    np.testing.assert_allclose(clips[:, 0], np.rint(np.asarray(frames[0, :, 0, 0]) * 255), atol=1)
+
+
 def test_replay_uses_exact_state_and_odd_frames_without_leaking_across_rules():
     with np.load(screen.PANEL / 'reference/controls.npz') as data:
         state = data['states'][0]

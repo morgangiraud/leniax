@@ -15,12 +15,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy.fft import irfft2, rfft2
-from scipy.ndimage import label as label_components
 from scipy.stats import rankdata, spearmanr
 
 from leniax.map_elites import GridArchive
 from leniax import atlas
 from leniax.behavior import clip_signals
+from leniax.evaluation import components
 from tools.replay_archive_axes import replay_checks
 
 
@@ -31,20 +31,6 @@ AXES = {
 }
 PAIRS = ('dS', 'DS', 'dV', 'DV', 'dC', 'DC', 'VC', 'VS')
 REFERENCES = ('largest', 'roughness', 'area50', 'peak32', 'shift32', 'change64')
-
-
-def components(frame):
-    """8-connected bright areas, including diagonal joins across the two seams."""
-    labels, _ = label_components(frame > .5, structure=np.ones((3, 3)))
-    for view in (labels, labels.T):
-        for offset in (-1, 0, 1):
-            top, bottom = view[0], np.roll(view[-1], offset)
-            for i in np.flatnonzero((top != 0) & (bottom != 0) & (top != bottom)):
-                a, b = view[0, i], view[-1, (i - offset) % view.shape[1]]
-                if a != b:
-                    labels[labels == b] = a
-    sizes = np.bincount(labels.ravel())[1:]
-    return (sizes >= 10).sum(), sizes.max(initial=0) / max(1, sizes.sum())
 
 
 def decode(item):
